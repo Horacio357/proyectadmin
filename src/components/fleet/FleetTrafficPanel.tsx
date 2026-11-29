@@ -443,7 +443,7 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
 
           {/* Superficie del Mapa: @vis.gl/react-google-maps con AdvancedMarker si hay API Key, o Radar Interactivo del Corredor */}
           {googleMapsApiKey ? (
-            <div className="w-full h-[380px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 relative">
+            <div className="w-full h-[280px] sm:h-[360px] lg:h-[400px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 relative">
               <APIProvider apiKey={googleMapsApiKey} libraries={['routes', 'marker']}>
                 <GoogleMap
                   style={{ width: '100%', height: '100%' }}
@@ -515,10 +515,10 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
             </div>
           ) : (
             /* Radar Esquemático Interactivo del Corredor Tafí Viejo - Diagonal - Av. Mate de Luna - Terminal Tucumán */
-            <div className="w-full rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-sky-950 text-white p-4 sm:p-5 border border-slate-800 space-y-4 relative overflow-hidden">
+            <div className="w-full rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-sky-950 text-white p-3.5 sm:p-5 border border-slate-800 space-y-4 relative overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                   <span className="font-bold text-sky-300">
                     Radar Telemetría en Vivo: Corredor Metropolitano Ruta 314 / Av. Mate de Luna
                   </span>
@@ -528,24 +528,24 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
                   onClick={onOpenApiKeyModal}
                   className="text-[11px] font-bold text-amber-300 hover:underline flex items-center gap-1"
                 >
-                  <Key className="w-3 h-3" />
+                  <Key className="w-3 h-3 shrink-0" />
                   <span>Activar Mapa Google Maps 2D/3D con Demo Key</span>
                 </button>
               </div>
 
               {/* Línea Troncal Visual con Estaciones de Control y Relevos */}
-              <div className="relative pt-6 pb-4 px-2">
+              <div className="relative pt-3 pb-2 px-1">
                 <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden flex">
                   <div className="w-1/3 bg-emerald-500/80" title="Tramo Tafí Viejo - Lomas (Fluido)" />
                   <div className="w-1/3 bg-amber-500/80" title="Tramo Diagonal Lechesi - Camino del Perú (Moderado)" />
                   <div className="w-1/3 bg-rose-500/85" title="Tramo Av. Mate de Luna - Centro - Terminal (Congestión)" />
                 </div>
 
-                <div className="flex justify-between text-[10px] text-slate-300 font-bold mt-2">
-                  <span>🏁 Cabecera Tafí Viejo</span>
-                  <span>🛣️ Control Diagonal / Lomas</span>
-                  <span>🚦 Av. Mate de Luna</span>
-                  <span>🏢 Terminal Tucumán</span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-slate-300 font-bold mt-2.5">
+                  <span className="truncate">🏁 Cabecera Tafí Viejo</span>
+                  <span className="truncate sm:text-center">🛣️ Diagonal / Lomas</span>
+                  <span className="truncate sm:text-center">🚦 Av. Mate de Luna</span>
+                  <span className="truncate sm:text-right">🏢 Terminal Tucumán</span>
                 </div>
               </div>
 
@@ -606,13 +606,13 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
                       <p className="text-[11px] text-slate-300 truncate">📍 {unit.tramoActual}</p>
 
                       {unit.estadoUnidad !== 'RESERVA' && (
-                        <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-300">
-                          <span>
-                            Turno M: <strong>{driverM ? `${driverM.nombre} ${driverM.apellido}` : '—'}</strong>
+                        <div className="mt-2 pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-300">
+                          <span className="truncate">
+                            M: <strong>{driverM ? `${driverM.nombre} ${driverM.apellido}` : '—'}</strong>
                           </span>
                           <ArrowRight className="w-3 h-3 text-sky-400 shrink-0" />
-                          <span>
-                            Relevo T ({unit.horarioRelevoTeoricoM_T}):{' '}
+                          <span className="truncate">
+                            T ({unit.horarioRelevoTeoricoM_T}):{' '}
                             <strong>{driverT ? `${driverT.nombre} ${driverT.apellido}` : '—'}</strong>
                           </span>
                         </div>

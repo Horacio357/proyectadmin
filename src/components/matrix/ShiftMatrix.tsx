@@ -47,6 +47,8 @@ import {
   Redo2,
   MousePointerClick,
   Upload,
+  Siren,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface ShiftMatrixProps {
@@ -102,6 +104,7 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
     return 'grid';
   });
   const [activeDayMobile, setActiveDayMobile] = useState<number>(1);
+  const [agendaSosEmpId, setAgendaSosEmpId] = useState<string | null>(null);
 
   // Modo Pincel Rápido (Drag-to-Paint)
   const [paintBrushShift, setPaintBrushShift] = useState<ShiftCode | null>(null);
@@ -488,69 +491,142 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
         </div>
       </div>
 
-      {/* VISTA 1: AGENDA DIARIA MÓVIL (Táctil para teléfonos y supervisores) */}
+      {/* VISTA 1: AGENDA DIARIA MÓVIL Y TABLET (Táctil con Carrusel de Días + S.O.S. 1-Click) */}
       {viewMode === 'agenda' && (
         <div key="agenda-view" className="space-y-3 animate-tab-enter">
-          {/* Navegador de Días para Móvil */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 flex items-center justify-between shadow-card">
-            <button
-              onClick={() => setActiveDayMobile(Math.max(1, activeDayMobile - 1))}
-              disabled={activeDayMobile <= 1}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 disabled:opacity-30 transition-all active:scale-95"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
+          {/* Navegador de Días + Carrusel Horizontal Táctil (1..30/31) */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 space-y-2.5 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDayMobile(Math.max(1, activeDayMobile - 1));
+                  setAgendaSosEmpId(null);
+                }}
+                disabled={activeDayMobile <= 1}
+                className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 disabled:opacity-30 transition-all active:scale-95"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
 
-            <div className="text-center">
-              <span className="text-xs text-slate-500 dark:text-slate-400 block font-medium">
-                {DAY_NAMES_SHORT[getDayOfWeek(roster.anio, roster.mes, activeDayMobile)]}
-              </span>
-              <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
-                Día {activeDayMobile} de {MONTH_NAMES[roster.mes - 1]}
-              </span>
+              <div className="text-center">
+                <span className="text-xs text-slate-500 dark:text-slate-400 block font-medium">
+                  {DAY_NAMES_SHORT[getDayOfWeek(roster.anio, roster.mes, activeDayMobile)]}
+                </span>
+                <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
+                  Día {activeDayMobile} de {MONTH_NAMES[roster.mes - 1]}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDayMobile(Math.min(daysInMonth, activeDayMobile + 1));
+                  setAgendaSosEmpId(null);
+                }}
+                disabled={activeDayMobile >= daysInMonth}
+                className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 disabled:opacity-30 transition-all active:scale-95"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
             </div>
 
-            <button
-              onClick={() => setActiveDayMobile(Math.min(daysInMonth, activeDayMobile + 1))}
-              disabled={activeDayMobile >= daysInMonth}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 disabled:opacity-30 transition-all active:scale-95"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
+            {/* Tira Táctil Horizontal de Días (1..30/31) con Semáforo por Día */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-0.5">
+              {daysArray.map((day) => {
+                const dow = getDayOfWeek(roster.anio, roster.mes, day);
+                const isWeekend = dow === 0 || dow === 6;
+                const isSelected = day === activeDayMobile;
+                const dayCounts = dailyStaffCount[day];
+                const hasDeficit =
+                  (dayCounts?.M || 0) < requiredDailyMins.M ||
+                  (dayCounts?.T || 0) < requiredDailyMins.T ||
+                  (dayCounts?.N || 0) < requiredDailyMins.N;
+
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => {
+                      setActiveDayMobile(day);
+                      setAgendaSosEmpId(null);
+                    }}
+                    className={`relative flex flex-col items-center justify-center min-w-[42px] h-12 rounded-xl border text-xs transition-all shrink-0 active:scale-95 ${
+                      isSelected
+                        ? 'bg-sky-600 text-white border-sky-600 shadow-md shadow-sky-600/25 font-extrabold'
+                        : isWeekend
+                        ? 'bg-amber-50/70 dark:bg-slate-800/80 text-amber-800 dark:text-amber-300 border-amber-200/80 dark:border-slate-700'
+                        : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-800'
+                    }`}
+                  >
+                    <span className={`text-[9px] font-semibold ${isSelected ? 'text-sky-100' : 'opacity-70'}`}>
+                      {DAY_NAMES_SHORT[dow]}
+                    </span>
+                    <span className="text-xs font-extrabold tabular-nums">{day}</span>
+                    {hasDeficit && (
+                      <span
+                        title="Día con déficit de cobertura en algún turno"
+                        className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+                          isSelected ? 'bg-amber-300' : 'bg-rose-500'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Resumen del Día en Curso con Semáforo de Cobertura */}
-          <div className="grid grid-cols-4 gap-2 text-center text-xs">
-            <div className="bg-gradient-to-b from-sky-50/70 to-white dark:from-slate-900 dark:to-slate-900 border border-sky-200/70 dark:border-slate-800 p-2.5 rounded-xl shadow-card">
-              <span className="text-[10px] text-sky-700 dark:text-sky-400 font-bold block">☀️ Mañana</span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+            <div
+              className={`border p-2.5 rounded-xl shadow-card ${
+                (dailyStaffCount[activeDayMobile]?.M || 0) < requiredDailyMins.M
+                  ? 'bg-rose-50/90 dark:bg-rose-950/35 border-rose-300 dark:border-rose-800'
+                  : 'bg-gradient-to-b from-sky-50/70 to-white dark:from-slate-900 dark:to-slate-900 border-sky-200/70 dark:border-slate-800'
+              }`}
+            >
+              <span className="text-[10px] text-sky-700 dark:text-sky-400 font-bold block">☀️ Mañana (M)</span>
               <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
                 {dailyStaffCount[activeDayMobile]?.M || 0}/{requiredDailyMins.M}
               </span>
             </div>
-            <div className="bg-gradient-to-b from-amber-50/70 to-white dark:from-slate-900 dark:to-slate-900 border border-amber-200/70 dark:border-slate-800 p-2.5 rounded-xl shadow-card">
-              <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold block">🌤️ Tarde</span>
+            <div
+              className={`border p-2.5 rounded-xl shadow-card ${
+                (dailyStaffCount[activeDayMobile]?.T || 0) < requiredDailyMins.T
+                  ? 'bg-rose-50/90 dark:bg-rose-950/35 border-rose-300 dark:border-rose-800'
+                  : 'bg-gradient-to-b from-amber-50/70 to-white dark:from-slate-900 dark:to-slate-900 border-amber-200/70 dark:border-slate-800'
+              }`}
+            >
+              <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold block">🌤️ Tarde (T)</span>
               <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
                 {dailyStaffCount[activeDayMobile]?.T || 0}/{requiredDailyMins.T}
               </span>
             </div>
-            <div className="bg-gradient-to-b from-indigo-50/70 to-white dark:from-slate-900 dark:to-slate-900 border border-indigo-200/70 dark:border-slate-800 p-2.5 rounded-xl shadow-card">
-              <span className="text-[10px] text-indigo-700 dark:text-purple-400 font-bold block">🌙 Noche</span>
+            <div
+              className={`border p-2.5 rounded-xl shadow-card ${
+                (dailyStaffCount[activeDayMobile]?.N || 0) < requiredDailyMins.N
+                  ? 'bg-rose-50/90 dark:bg-rose-950/35 border-rose-300 dark:border-rose-800'
+                  : 'bg-gradient-to-b from-indigo-50/70 to-white dark:from-slate-900 dark:to-slate-900 border-indigo-200/70 dark:border-slate-800'
+              }`}
+            >
+              <span className="text-[10px] text-indigo-700 dark:text-purple-400 font-bold block">🌙 Noche (N)</span>
               <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
                 {dailyStaffCount[activeDayMobile]?.N || 0}/{requiredDailyMins.N}
               </span>
             </div>
             <div className="bg-gradient-to-b from-emerald-50/70 to-white dark:from-slate-900 dark:to-slate-900 border border-emerald-200/70 dark:border-slate-800 p-2.5 rounded-xl shadow-card">
-              <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold block">🏖️ Francos</span>
+              <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold block">🏖️ Francos (F)</span>
               <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
                 {dailyStaffCount[activeDayMobile]?.F || 0}
               </span>
             </div>
           </div>
 
-          {/* Lista de Tarjetas del Personal para el Día Seleccionado */}
-          <div className="space-y-2">
+          {/* Lista de Tarjetas del Personal para el Día Seleccionado (1 columna en celular, 2 en tablet md+) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {filteredEmployees.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-card">
+              <div className="md:col-span-2 p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-card">
                 No se encontró personal operativo con los filtros actuales.
               </div>
             ) : (
@@ -561,73 +637,188 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                 const posConfig = POSITION_CONFIG[emp.puesto];
                 const compliance = employeesAudit.get(emp.id);
                 const dayAlert = compliance?.alerts.find((a) => a.day === activeDayMobile);
+                const docSummary = getEmployeeDocumentSummary(emp);
+                const assignedUnit = fleetUnits.find(
+                  (u) =>
+                    u.choferTurnoMId === emp.id ||
+                    u.choferTurnoTId === emp.id ||
+                    u.choferTurnoNId === emp.id
+                );
+                const isWorkShift = !shiftDef.isRest;
+                const isSosOpen = agendaSosEmpId === emp.id;
+                const sosCandidates = isSosOpen
+                  ? findEmergencyReplacements(
+                      emp.id,
+                      activeDayMobile,
+                      currentShift,
+                      employees,
+                      roster,
+                      fleetUnits
+                    )
+                  : [];
 
                 return (
                   <div
                     key={emp.id}
-                    className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 shadow-card hover:shadow-card-hover hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-between gap-3 ${posConfig.borderAccent}`}
+                    className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 shadow-card transition-all duration-200 flex flex-col gap-2.5 ${posConfig.borderAccent}`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => onSelectEmployee360 && onSelectEmployee360(emp)}
-                      className="min-w-0 text-left group flex items-center gap-2.5"
-                      title="Abrir Ficha 360° de este trabajador"
-                    >
-                      {emp.avatarUrl ? (
-                        <img
-                          src={emp.avatarUrl}
-                          alt={`${emp.nombre} ${emp.apellido}`}
-                          className="w-9 h-9 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                        />
-                      ) : (
-                        <div
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs text-white shrink-0 ${
-                            emp.puesto === 'CHOFER'
-                              ? 'bg-sky-600'
-                              : emp.puesto === 'MECANICO'
-                              ? 'bg-amber-600'
-                              : 'bg-emerald-600'
-                          }`}
+                    <div className="flex items-center justify-between gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectEmployee360 && onSelectEmployee360(emp)}
+                        className="min-w-0 text-left group flex items-center gap-2.5 flex-1"
+                        title="Abrir Ficha 360° de este trabajador"
+                      >
+                        {emp.avatarUrl ? (
+                          <img
+                            src={emp.avatarUrl}
+                            alt={`${emp.nombre} ${emp.apellido}`}
+                            className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                          />
+                        ) : (
+                          <div
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs text-white shrink-0 ${
+                              emp.puesto === 'CHOFER'
+                                ? 'bg-sky-600'
+                                : emp.puesto === 'MECANICO'
+                                ? 'bg-amber-600'
+                                : 'bg-emerald-600'
+                            }`}
+                          >
+                            {emp.nombre.charAt(0)}
+                            {emp.apellido.charAt(0)}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-extrabold text-sm text-slate-900 dark:text-white group-hover:text-sky-600 truncate">
+                              {emp.nombre} {emp.apellido}
+                            </span>
+                            {docSummary.worstState === 'VENCIDO' && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[9px] font-extrabold shrink-0">
+                                DOC VENC.
+                              </span>
+                            )}
+                            {docSummary.worstState === 'POR_VENCER' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 text-[9px] font-extrabold shrink-0">
+                                DOC ≤15d
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+                            <span className="font-mono">{emp.legajo}</span>
+                            <span>•</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${posConfig.badgeClass}`}>
+                              {posConfig.label}
+                            </span>
+                            {assignedUnit && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[10px]">
+                                🚍 {assignedUnit.interno.replace('Interno ', '')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      {/* Selector Táctil Directo + Botón SOS 1-Click */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isWorkShift && onApplyEmergencyReplacement && (
+                          <button
+                            type="button"
+                            onClick={() => setAgendaSosEmpId(isSosOpen ? null : emp.id)}
+                            title="Protocolo S.O.S.: Buscar reemplazo legal en 1 clic"
+                            className={`p-2 rounded-xl border text-xs font-extrabold flex items-center gap-1 transition-all active:scale-95 ${
+                              isSosOpen
+                                ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                            }`}
+                          >
+                            <Siren className="w-3.5 h-3.5" />
+                            <span className="text-[10px]">SOS</span>
+                          </button>
+                        )}
+
+                        <select
+                          data-tour={empIdx === 0 ? 'matrix-cell-target' : undefined}
+                          value={currentShift}
+                          onChange={(e) => {
+                            onUpdateShift(emp.id, activeDayMobile, e.target.value as ShiftCode);
+                            setAgendaSosEmpId(null);
+                          }}
+                          className={`text-xs font-bold rounded-xl px-2.5 py-2 border cursor-pointer focus:ring-2 focus:ring-sky-500/20 focus:outline-none transition-colors ${shiftDef.badgeBg}`}
                         >
-                          {emp.nombre.charAt(0)}
-                          {emp.apellido.charAt(0)}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-extrabold text-sm text-slate-900 dark:text-white group-hover:text-sky-600 truncate">
-                          {emp.nombre} {emp.apellido}
-                        </div>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
-                          <span className="font-mono">{emp.legajo}</span>
-                          <span>•</span>
-                          <span className={`px-1.5 py-0.5 rounded font-semibold ${posConfig.badgeClass}`}>
-                            {posConfig.label}
+                          {(Object.keys(SHIFTS) as ShiftCode[]).map((code) => (
+                            <option key={code} value={code}>
+                              {code} - {SHIFTS[code].shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {dayAlert && (
+                      <div className="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50/80 dark:bg-rose-950/40 px-2.5 py-1.5 rounded-xl border border-rose-200/80 dark:border-rose-800/60 font-semibold">
+                        ⚠️ <strong>{dayAlert.title}:</strong> {dayAlert.message}
+                      </div>
+                    )}
+
+                    {/* Panel Desplegable S.O.S. 1-Click en Vista Móvil / Tablet */}
+                    {isSosOpen && (
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-rose-200 dark:border-rose-900/60 space-y-2 text-xs animate-drawer-down">
+                        <div className="flex items-center justify-between">
+                          <span className="font-extrabold text-rose-700 dark:text-rose-400 text-[11px]">
+                            🚨 S.O.S. Reemplazos Legales (Día {activeDayMobile} • Turno {currentShift})
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => setAgendaSosEmpId(null)}
+                            className="text-[10px] font-bold text-slate-500 hover:text-slate-800"
+                          >
+                            Cerrar
+                          </button>
                         </div>
 
-                        {dayAlert && (
-                          <div className="text-[10px] text-rose-600 dark:text-rose-400 font-bold mt-1">
-                            ⚠️ {dayAlert.title}
+                        {sosCandidates.length === 0 ? (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                            No hay compañeros de Franco que cumplan ≥ 12h de descanso, ≤ 6 días continuos y licencias vigentes en esta fecha.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {sosCandidates.map((cand, idx) => (
+                              <button
+                                key={cand.employee.id}
+                                type="button"
+                                onClick={() => {
+                                  if (onApplyEmergencyReplacement) {
+                                    onApplyEmergencyReplacement(
+                                      emp.id,
+                                      cand.employee.id,
+                                      activeDayMobile,
+                                      currentShift
+                                    );
+                                  }
+                                  setAgendaSosEmpId(null);
+                                }}
+                                className="w-full p-2.5 rounded-xl bg-white hover:bg-emerald-50 dark:bg-slate-900 dark:hover:bg-emerald-950/40 border border-slate-200/90 hover:border-emerald-400 dark:border-slate-800 flex items-center justify-between gap-2 text-left transition-all active:scale-98"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-extrabold text-slate-900 dark:text-white block truncate">
+                                    #{idx + 1} {cand.employee.nombre} {cand.employee.apellido} ({cand.employee.legajo})
+                                  </span>
+                                  <span className="text-[10px] text-slate-500 tabular-nums">
+                                    {cand.totalHorasMes} hs • {cand.totalFrancosMes} francos • 100% Legal
+                                  </span>
+                                </div>
+                                <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold flex items-center gap-1 shrink-0">
+                                  <ShieldCheck className="w-3 h-3" />
+                                  Cubrir {currentShift}
+                                </span>
+                              </button>
+                            ))}
                           </div>
                         )}
                       </div>
-                    </button>
-
-                    {/* Selector Táctil Directo */}
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        data-tour={empIdx === 0 ? 'matrix-cell-target' : undefined}
-                        value={currentShift}
-                        onChange={(e) => onUpdateShift(emp.id, activeDayMobile, e.target.value as ShiftCode)}
-                        className={`text-xs font-bold rounded-xl px-2.5 py-2 border cursor-pointer focus:ring-2 focus:ring-sky-500/20 focus:outline-none transition-colors ${shiftDef.badgeBg}`}
-                      >
-                        {(Object.keys(SHIFTS) as ShiftCode[]).map((code) => (
-                          <option key={code} value={code}>
-                            {code} - {SHIFTS[code].shortLabel}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    )}
                   </div>
                 );
               })
@@ -636,21 +827,21 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
         </div>
       )}
 
-      {/* VISTA 2: GRILLA MENSUAL TIPO EXCEL (Para Laptop y Desktop) */}
+      {/* VISTA 2: GRILLA MENSUAL TIPO EXCEL (Optimizada para Celulares, Tablets, Laptop y Desktop) */}
       {viewMode === 'grid' && (
         <div key="grid-view" className="space-y-3 animate-tab-enter">
-          {/* Leyenda Visual de Turnos + Barra de Pincel Rápido (Drag-to-Paint) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500 dark:text-slate-400">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1 mr-1">
+          {/* Leyenda Visual de Turnos + Barra de Pincel Rápido (Drag-to-Paint con scroll horizontal en móvil) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
+              <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1 mr-1 shrink-0">
                 <Paintbrush className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                <span>Pincel Rápido:</span>
+                <span>Pincel:</span>
               </span>
 
               <button
                 type="button"
                 onClick={() => setPaintBrushShift(null)}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border font-bold text-[11px] transition-all ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border font-bold text-[11px] transition-all shrink-0 ${
                   paintBrushShift === null
                     ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-600 dark:border-sky-500 shadow-xs'
                     : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50'
@@ -670,7 +861,7 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                     type="button"
                     onClick={() => setPaintBrushShift(isBrushActive ? null : code)}
                     title={`Activar pincel "${def.label}": haz clic o arrastra sobre la grilla para pintar rápido`}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border transition-all duration-150 ${
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border transition-all duration-150 shrink-0 ${
                       isBrushActive
                         ? 'bg-sky-600 text-white border-sky-600 ring-2 ring-sky-400/40 shadow-sm scale-105'
                         : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-sky-300'
@@ -687,10 +878,10 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
               })}
             </div>
 
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2 shrink-0">
               {paintBrushShift && (
                 <span className="px-2.5 py-0.5 rounded-lg bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300 font-extrabold animate-pulse">
-                  🖌️ Arrastra sobre las celdas para pintar "{paintBrushShift}"
+                  🖌️ Toca o arrastra para pintar "{paintBrushShift}"
                 </span>
               )}
               <span>Francos obligatorios:</span>
@@ -700,16 +891,17 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
             </div>
           </div>
 
-          {/* Grilla Interactiva Tipo Hoja de Cálculo (Excel) adaptada para laptop y mobile scroll */}
+          {/* Grilla Interactiva Tipo Hoja de Cálculo (Excel) adaptada para celular, tablet y laptop */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-card overflow-hidden print:border-slate-400 print:shadow-none">
-            <div className="overflow-x-auto max-h-[calc(100vh-270px)] min-h-[420px] print:max-h-none print:min-h-0 print:overflow-visible relative scrollbar-thin">
+            <div className="overflow-x-auto max-h-[calc(100dvh-260px)] min-h-[380px] print:max-h-none print:min-h-0 print:overflow-visible relative scrollbar-thin">
               <table className="w-full border-collapse text-xs">
                 {/* Cabecera Fija */}
                 <thead className="sticky top-0 z-30 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200/90 dark:border-slate-800">
                   <tr>
-                    {/* Columna Empleado */}
-                    <th className="sticky left-0 z-40 bg-slate-50 dark:bg-slate-950 p-2.5 sm:p-3 text-left font-bold text-slate-700 dark:text-slate-300 border-r border-slate-200/90 dark:border-slate-800 min-w-[180px] sm:min-w-[225px] w-[180px] sm:w-[225px] shadow-[4px_0_10px_rgba(15,23,42,0.04)] dark:shadow-[4px_0_8px_rgba(0,0,0,0.4)]">
-                      Personal Operativo (Clic → Ficha 360°)
+                    {/* Columna Empleado (Compacta en móvil para dejar ver más días) */}
+                    <th className="sticky left-0 z-40 bg-slate-50 dark:bg-slate-950 p-2 sm:p-3 text-left font-bold text-slate-700 dark:text-slate-300 border-r border-slate-200/90 dark:border-slate-800 min-w-[138px] sm:min-w-[220px] w-[138px] sm:w-[220px] shadow-[4px_0_10px_rgba(15,23,42,0.04)] dark:shadow-[4px_0_8px_rgba(0,0,0,0.4)]">
+                      <span className="hidden sm:inline">Personal Operativo (Clic → Ficha 360°)</span>
+                      <span className="sm:hidden">Personal (360°)</span>
                     </th>
 
                     {/* Columnas de Días del Mes */}
@@ -733,13 +925,13 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                     })}
 
                     {/* Columnas de Resumen y Semáforo */}
-                    <th className="p-2 text-center font-bold text-slate-700 dark:text-slate-300 border-r border-slate-200/90 dark:border-slate-800 min-w-[65px]">
+                    <th className="p-2 text-center font-bold text-slate-700 dark:text-slate-300 border-r border-slate-200/90 dark:border-slate-800 min-w-[60px]">
                       Francos
                     </th>
-                    <th className="p-2 text-center font-bold text-slate-700 dark:text-slate-300 border-r border-slate-200/90 dark:border-slate-800 min-w-[55px]">
+                    <th className="p-2 text-center font-bold text-slate-700 dark:text-slate-300 border-r border-slate-200/90 dark:border-slate-800 min-w-[52px]">
                       Horas
                     </th>
-                    <th className="sticky right-0 z-30 bg-slate-50 dark:bg-slate-950 p-2 text-center font-bold text-slate-700 dark:text-slate-300 min-w-[85px] shadow-[-4px_0_10px_rgba(15,23,42,0.04)] dark:shadow-[-4px_0_8px_rgba(0,0,0,0.4)]">
+                    <th className="md:sticky md:right-0 z-30 bg-slate-50 dark:bg-slate-950 p-2 text-center font-bold text-slate-700 dark:text-slate-300 min-w-[82px] md:shadow-[-4px_0_10px_rgba(15,23,42,0.04)] dark:md:shadow-[-4px_0_8px_rgba(0,0,0,0.4)]">
                       Semáforo
                     </th>
                   </tr>
@@ -776,22 +968,22 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                           className="hover:bg-sky-50/35 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
                         >
                           {/* Tarjeta Identificatoria del Empleado (Clic para abrir Ficha 360°) */}
-                          <td className="sticky left-0 z-20 bg-white group-hover:bg-sky-50/90 dark:bg-slate-900 dark:group-hover:bg-slate-900 p-2 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)] dark:shadow-[4px_0_8px_rgba(0,0,0,0.3)] transition-colors duration-150">
+                          <td className="sticky left-0 z-20 bg-white group-hover:bg-sky-50/90 dark:bg-slate-900 dark:group-hover:bg-slate-900 p-1.5 sm:p-2 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)] dark:shadow-[4px_0_8px_rgba(0,0,0,0.3)] transition-colors duration-150">
                             <button
                               type="button"
                               onClick={() => onSelectEmployee360 && onSelectEmployee360(emp)}
                               title={`Abrir Ficha 360° de ${emp.nombre} ${emp.apellido} (foto, contacto, licencias, unidad y turnos)`}
-                              className="w-full flex items-center gap-2 text-left"
+                              className="w-full flex items-center gap-1.5 sm:gap-2 text-left"
                             >
                               {emp.avatarUrl ? (
                                 <img
                                   src={emp.avatarUrl}
                                   alt={`${emp.nombre} ${emp.apellido}`}
-                                  className="w-7 h-7 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                                 />
                               ) : (
                                 <div
-                                  className={`w-1.5 h-8 rounded-full transition-all duration-200 group-hover:h-9 shrink-0 ${
+                                  className={`w-1.5 h-7 sm:h-8 rounded-full transition-all duration-200 group-hover:h-9 shrink-0 ${
                                     emp.puesto === 'CHOFER'
                                       ? 'bg-sky-500'
                                       : emp.puesto === 'MECANICO'
@@ -801,14 +993,14 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                                 />
                               )}
                               <div className="truncate min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-bold text-slate-900 dark:text-slate-200 group-hover:text-sky-700 dark:group-hover:text-sky-400 truncate text-xs transition-colors underline-offset-2 group-hover:underline">
+                                <div className="flex items-center gap-1">
+                                  <span className="font-bold text-slate-900 dark:text-slate-200 group-hover:text-sky-700 dark:group-hover:text-sky-400 truncate text-[11px] sm:text-xs transition-colors underline-offset-2 group-hover:underline">
                                     {emp.nombre} {emp.apellido}
                                   </span>
                                   {docSummary.worstState === 'VENCIDO' && (
                                     <span
                                       title="Documentación o Licencia Habilitante Vencida"
-                                      className="px-1 py-0.2 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[9px] font-extrabold shrink-0"
+                                      className="hidden sm:inline-block px-1 py-0.2 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[9px] font-extrabold shrink-0"
                                     >
                                       DOC VENC.
                                     </span>
@@ -816,22 +1008,22 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                                   {docSummary.worstState === 'POR_VENCER' && (
                                     <span
                                       title="Documentación próxima a vencer (≤ 15 días)"
-                                      className="px-1 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 text-[9px] font-extrabold shrink-0"
+                                      className="hidden sm:inline-block px-1 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 text-[9px] font-extrabold shrink-0"
                                     >
                                       DOC ≤15d
                                     </span>
                                   )}
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+                                <div className="flex flex-wrap items-center gap-1 text-[9px] sm:text-[10px] text-slate-500">
                                   <span className="font-mono font-medium">{emp.legajo}</span>
-                                  <span>•</span>
-                                  <span className={`px-1.5 py-0.5 rounded font-semibold text-[9px] ${posConfig.badgeClass}`}>
+                                  <span className="hidden sm:inline">•</span>
+                                  <span className={`hidden sm:inline-block px-1.5 py-0.5 rounded font-semibold text-[9px] ${posConfig.badgeClass}`}>
                                     {posConfig.label}
                                   </span>
                                   {assignedUnit && (
                                     <span
                                       title={`${assignedUnit.interno} (${assignedUnit.linea})`}
-                                      className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[9px]"
+                                      className="px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[9px]"
                                     >
                                       🚍 {assignedUnit.interno.replace('Interno ', '')}
                                     </span>
@@ -888,8 +1080,8 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                             {compliance?.totalHorasMes || 0}h
                           </td>
 
-                          {/* Semáforo Legal de la Fila */}
-                          <td className="sticky right-0 z-20 bg-white group-hover:bg-sky-50/90 dark:bg-slate-900 dark:group-hover:bg-slate-900 p-2 text-center shadow-[-4px_0_10px_rgba(15,23,42,0.03)] dark:shadow-[-4px_0_8px_rgba(0,0,0,0.3)] transition-colors duration-150">
+                          {/* Semáforo Legal de la Fila (Sticky solo desde md+ para no restar ancho en teléfonos) */}
+                          <td className="md:sticky md:right-0 z-20 bg-white group-hover:bg-sky-50/90 dark:bg-slate-900 dark:group-hover:bg-slate-900 p-2 text-center md:shadow-[-4px_0_10px_rgba(15,23,42,0.03)] dark:md:shadow-[-4px_0_8px_rgba(0,0,0,0.3)] transition-colors duration-150">
                             {compliance?.overallSeverity === 'OK' && (
                               <span
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30"
@@ -929,10 +1121,10 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                 {/* Fila Inferior de Dotación Diaria con Semáforo Visual de Cobertura (Déficit vs. Cupo Cubierto) */}
                 <tfoot className="sticky bottom-0 z-30 bg-slate-50/95 dark:bg-slate-950 font-mono border-t-2 border-slate-200 dark:border-slate-700 tabular-nums">
                   <tr className="border-b border-slate-200/80 dark:border-slate-800 text-[10px] sm:text-[11px]">
-                    <td className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-950 p-2 font-bold text-sky-700 dark:text-sky-400 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)]">
-                      <div className="flex items-center justify-between">
-                        <span>☀️ Mañana (M)</span>
-                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300">
+                    <td className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-950 p-1.5 sm:p-2 font-bold text-sky-700 dark:text-sky-400 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)]">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate">☀️ Mañana (M)</span>
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 shrink-0">
                           mín. {requiredDailyMins.M}
                         </span>
                       </div>
@@ -958,16 +1150,16 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                         </td>
                       );
                     })}
-                    <td colSpan={3} className="sticky right-0 z-20 bg-slate-50 dark:bg-slate-950 p-2 text-[10px] text-slate-600 dark:text-slate-400 text-center font-sans font-bold shadow-[-4px_0_10px_rgba(15,23,42,0.03)]">
+                    <td colSpan={3} className="md:sticky md:right-0 z-20 bg-slate-50 dark:bg-slate-950 p-2 text-[10px] text-slate-600 dark:text-slate-400 text-center font-sans font-bold md:shadow-[-4px_0_10px_rgba(15,23,42,0.03)]">
                       🟢 Cubierto / 🔴 Déficit
                     </td>
                   </tr>
 
                   <tr className="border-b border-slate-200/80 dark:border-slate-800 text-[10px] sm:text-[11px]">
-                    <td className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-950 p-2 font-bold text-amber-700 dark:text-amber-400 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)]">
-                      <div className="flex items-center justify-between">
-                        <span>🌤️ Tarde (T)</span>
-                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                    <td className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-950 p-1.5 sm:p-2 font-bold text-amber-700 dark:text-amber-400 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)]">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate">🌤️ Tarde (T)</span>
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 shrink-0">
                           mín. {requiredDailyMins.T}
                         </span>
                       </div>
@@ -993,14 +1185,14 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                         </td>
                       );
                     })}
-                    <td colSpan={3} className="sticky right-0 z-20 bg-slate-50 dark:bg-slate-950 shadow-[-4px_0_10px_rgba(15,23,42,0.03)]" />
+                    <td colSpan={3} className="md:sticky md:right-0 z-20 bg-slate-50 dark:bg-slate-950 md:shadow-[-4px_0_10px_rgba(15,23,42,0.03)]" />
                   </tr>
 
                   <tr className="text-[10px] sm:text-[11px]">
-                    <td className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-950 p-2 font-bold text-indigo-700 dark:text-purple-400 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)]">
-                      <div className="flex items-center justify-between">
-                        <span>🌙 Noche (N)</span>
-                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300">
+                    <td className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-950 p-1.5 sm:p-2 font-bold text-indigo-700 dark:text-purple-400 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)]">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate">🌙 Noche (N)</span>
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 shrink-0">
                           mín. {requiredDailyMins.N}
                         </span>
                       </div>
@@ -1026,7 +1218,7 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                         </td>
                       );
                     })}
-                    <td colSpan={3} className="sticky right-0 z-20 bg-slate-50 dark:bg-slate-950 shadow-[-4px_0_10px_rgba(15,23,42,0.03)]" />
+                    <td colSpan={3} className="md:sticky md:right-0 z-20 bg-slate-50 dark:bg-slate-950 md:shadow-[-4px_0_10px_rgba(15,23,42,0.03)]" />
                   </tr>
                 </tfoot>
               </table>

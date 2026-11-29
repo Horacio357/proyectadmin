@@ -231,16 +231,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             </>
           )}
 
-          {/* Selector de Identidad Demo (visible en lg+) */}
-          <div className="hidden lg:flex items-center gap-1.5 bg-slate-100/85 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700/80 rounded-xl p-1">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 pl-2">Perfil:</span>
+          {/* Selector de Identidad Demo (visible en md+ para Tablets y Desktop) */}
+          <div className="hidden md:flex items-center gap-1.5 bg-slate-100/85 dark:bg-slate-800/80 border border-slate-200/90 dark:border-slate-700/80 rounded-xl p-1">
+            <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 pl-2">Perfil:</span>
             <select
               value={currentUser.id}
               onChange={(e) => {
                 const found = employees.find((u) => u.id === e.target.value);
                 if (found) onSelectUser(found);
               }}
-              className="bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-0 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-sky-500/20 focus:outline-none font-medium cursor-pointer shadow-xs transition-colors"
+              aria-label="Seleccionar perfil demo"
+              className="max-w-[148px] lg:max-w-[190px] xl:max-w-none bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-0 rounded-lg px-2 py-1.5 focus:ring-2 focus:ring-sky-500/20 focus:outline-none font-medium cursor-pointer shadow-xs transition-colors truncate"
             >
               <optgroup label="Gerencia (Super Admin)">
                 {employees
@@ -339,15 +340,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Botón Buscador Global / Command Palette (Ctrl+K) */}
+          {/* Botón Buscador Global / Command Palette (Visible SIEMPRE en móvil, tablet y desktop) */}
           {onOpenCommandPalette && (
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-100/90 hover:bg-white dark:bg-slate-800/90 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 text-xs font-semibold shadow-xs transition-all active:scale-95 flex-shrink-0"
+              className="flex items-center gap-2 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-slate-100/90 hover:bg-white dark:bg-slate-800/90 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 text-xs font-semibold shadow-xs transition-all active:scale-95 flex-shrink-0"
               title="Búsqueda Global de Personal, Unidades y Acciones (Ctrl+K)"
             >
-              <Search className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-sky-600 dark:text-sky-400" />
               <span className="hidden xl:inline text-slate-500 dark:text-slate-400">Buscar...</span>
               <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold bg-white dark:bg-slate-900 text-slate-500 rounded border border-slate-200 dark:border-slate-700">
                 Ctrl+K
@@ -392,51 +393,53 @@ export const Navbar: React.FC<NavbarProps> = ({
             <RotateCcw className="w-4 h-4" />
           </button>
 
-          {/* Botón Menú Móvil (Hamburger para < md) */}
+          {/* Botón Menú Móvil y Tablet (Hamburger para < lg) */}
           <button
             type="button"
             data-tour="mobile-menu-btn"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden flex-shrink-0 p-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all active:scale-95"
-            aria-label="Abrir menú"
+            className="lg:hidden flex-shrink-0 p-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all active:scale-95"
+            aria-label="Abrir menú de opciones"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
       </div>
 
-      {/* Barra de pestañas de navegación (Desktop / Laptop) */}
-      <div className="hidden md:flex max-w-[1920px] mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-200/70 dark:border-slate-800/80 items-center gap-1.5 overflow-x-auto py-1.5 bg-slate-50/40 dark:bg-transparent">
+      {/* Barra de pestañas de navegación (Tablet md+ / Laptop / Desktop) */}
+      <div className="hidden md:flex max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 border-t border-slate-200/70 dark:border-slate-800/80 items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 bg-slate-50/40 dark:bg-transparent">
         {isSuperAdmin ? (
           <>
             <button
               type="button"
               data-tour="tab-matrix"
               onClick={() => onSelectTab('matrix')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+              className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'matrix'
                   ? 'bg-white dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-200/90 dark:border-sky-500/30 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
               }`}
             >
-              <Layers className="w-4 h-4" />
-              <span>Matriz Mensual de Turnos</span>
+              <Layers className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Matriz Mensual de Turnos</span>
+              <span className="lg:hidden">Matriz de Turnos</span>
             </button>
 
             <button
               type="button"
               onClick={() => onSelectTab('fleet')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+              className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'fleet'
                   ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200/90 dark:border-emerald-500/30 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
               }`}
             >
-              <Navigation className="w-4 h-4" />
-              <span>Tránsito Google Maps, Relevos & Taller</span>
+              <Navigation className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Tránsito Google Maps, Relevos & Taller</span>
+              <span className="lg:hidden">Tránsito & Taller</span>
               {delayedUnitsCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums">
-                  {delayedUnitsCount} demora
+                  {delayedUnitsCount}
                 </span>
               )}
             </button>
@@ -445,14 +448,15 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               data-tour="tab-audit"
               onClick={() => onSelectTab('audit')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+              className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'audit'
                   ? 'bg-white dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200/90 dark:border-rose-500/30 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
               }`}
             >
-              <ShieldAlert className="w-4 h-4" />
-              <span>Auditoría Legal & Semáforo</span>
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Auditoría Legal & Semáforo</span>
+              <span className="lg:hidden">Auditoría Legal</span>
               {auditSummary.totalViolations > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums">
                   {auditSummary.totalViolations}
@@ -464,14 +468,15 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               data-tour="tab-requests"
               onClick={() => onSelectTab('requests')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+              className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'requests'
                   ? 'bg-white dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-200/90 dark:border-amber-500/30 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
               }`}
             >
-              <Calendar className="w-4 h-4" />
-              <span>Buzón de Solicitudes</span>
+              <Calendar className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Buzón de Solicitudes</span>
+              <span className="lg:hidden">Solicitudes</span>
               {pendingRequestsCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 font-bold text-[10px] tabular-nums">
                   {pendingRequestsCount}
@@ -482,14 +487,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => onSelectTab('staff')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+              className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'staff'
                   ? 'bg-white dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200/90 dark:border-indigo-500/30 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
               }`}
             >
-              <Users className="w-4 h-4" />
-              <span>Gestión de Personal ({employees.length})</span>
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Gestión de Personal ({employees.length})</span>
+              <span className="lg:hidden">Personal ({employees.length})</span>
               {pendingProfilesCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 font-bold text-[10px] animate-pulse tabular-nums">
                   {pendingProfilesCount} pend.
@@ -502,7 +508,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => onSelectTab('portal')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'portal'
                   ? 'bg-white dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-200/90 dark:border-sky-500/30 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
@@ -520,7 +526,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => onSelectTab('fleet')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'fleet'
                   ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200/90 dark:border-emerald-500/30 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
@@ -540,10 +546,10 @@ export const Navbar: React.FC<NavbarProps> = ({
         )}
       </div>
 
-      {/* Menú Desplegable Móvil (Drawer) */}
+      {/* Menú Desplegable Móvil y Tablet (Drawer para < lg) */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 py-3 space-y-3 animate-drawer-down shadow-lg">
-          {/* Selector de perfil móvil */}
+        <div className="lg:hidden border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 py-3 space-y-3 animate-drawer-down shadow-lg max-h-[calc(100dvh-4.5rem)] overflow-y-auto">
+          {/* Selector de perfil móvil/tablet */}
           <div>
             <label className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold block mb-1">
               Simular Perfil Demo:
@@ -885,16 +891,16 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Barra de Navegación Inferior Táctil Fija para Móviles (Mobile Bottom Navigation Bar) */}
       <nav
         aria-label="Navegación rápida móvil"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-2 py-1.5 flex items-center justify-around shadow-[0_-4px_16px_rgba(15,23,42,0.06)] no-print"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-1.5 pt-1.5 pb-safe-bottom flex items-center justify-around shadow-[0_-4px_16px_rgba(15,23,42,0.06)] no-print"
       >
         {isSuperAdmin ? (
           <>
             <button
               type="button"
               onClick={() => handleTabClick('matrix')}
-              className={`flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+              className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
                 activeTab === 'matrix'
-                  ? 'text-sky-600 dark:text-sky-400 bg-sky-50/80 dark:bg-sky-950/50'
+                  ? 'text-sky-600 dark:text-sky-400 bg-sky-50/90 dark:bg-sky-950/50'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
@@ -905,83 +911,101 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => handleTabClick('fleet')}
-              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+              className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
                 activeTab === 'fleet'
-                  ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/50'
+                  ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50/90 dark:bg-emerald-950/50'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               <Navigation className="w-4 h-4" />
               <span>Tránsito</span>
               {delayedUnitsCount > 0 && (
-                <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-rose-500" />
+                <span className="absolute top-0.5 right-3 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
+                  {delayedUnitsCount}
+                </span>
               )}
             </button>
 
             <button
               type="button"
               onClick={() => handleTabClick('audit')}
-              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+              className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
                 activeTab === 'audit'
-                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50/80 dark:bg-rose-950/50'
+                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50/90 dark:bg-rose-950/50'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               <ShieldAlert className="w-4 h-4" />
               <span>Auditoría</span>
               {auditSummary.totalViolations > 0 && (
-                <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-rose-500" />
+                <span className="absolute top-0.5 right-3 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
+                  {auditSummary.totalViolations}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabClick('requests')}
+              className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
+                activeTab === 'requests'
+                  ? 'text-amber-700 dark:text-amber-400 bg-amber-50/90 dark:bg-amber-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Calendar className="w-4 h-4" />
+              <span>Solicitudes</span>
+              {pendingRequestsCount > 0 && (
+                <span className="absolute top-0.5 right-2.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-500 text-slate-950 text-[9px] font-black flex items-center justify-center tabular-nums">
+                  {pendingRequestsCount}
+                </span>
               )}
             </button>
 
             <button
               type="button"
               onClick={() => handleTabClick('staff')}
-              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+              className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
                 activeTab === 'staff'
-                  ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/50'
+                  ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/90 dark:bg-indigo-950/50'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               <Users className="w-4 h-4" />
               <span>Personal</span>
+              {pendingProfilesCount > 0 && (
+                <span className="absolute top-0.5 right-3 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-500 text-slate-950 text-[9px] font-black flex items-center justify-center tabular-nums">
+                  {pendingProfilesCount}
+                </span>
+              )}
             </button>
-
-            {onOpenCommandPalette && (
-              <button
-                type="button"
-                onClick={onOpenCommandPalette}
-                className="flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold text-slate-500 dark:text-slate-400"
-              >
-                <Search className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                <span>Buscar</span>
-              </button>
-            )}
           </>
         ) : (
           <>
             <button
               type="button"
               onClick={() => handleTabClick('portal')}
-              className={`relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition-all ${
+              className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
                 activeTab === 'portal'
-                  ? 'text-sky-600 dark:text-sky-400 bg-sky-50/80 dark:bg-sky-950/50'
+                  ? 'text-sky-600 dark:text-sky-400 bg-sky-50/90 dark:bg-sky-950/50'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               <Calendar className="w-4 h-4" />
               <span>Mi Portal</span>
               {urgentDocsCountForCurrentUser > 0 && (
-                <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-rose-500" />
+                <span className="absolute top-0.5 right-4 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
+                  {urgentDocsCountForCurrentUser}
+                </span>
               )}
             </button>
 
             <button
               type="button"
               onClick={() => handleTabClick('fleet')}
-              className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition-all ${
+              className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
                 activeTab === 'fleet'
-                  ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/50'
+                  ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50/90 dark:bg-emerald-950/50'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
@@ -989,16 +1013,29 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span>Tránsito & Taller</span>
             </button>
 
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                className="flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold text-slate-500 dark:text-slate-400 active:scale-95"
+              >
+                <Search className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                <span>Buscar</span>
+              </button>
+            )}
+
             {onOpenNotifications && (
               <button
                 type="button"
                 onClick={onOpenNotifications}
-                className="relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold text-slate-500 dark:text-slate-400"
+                className="relative flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold text-slate-500 dark:text-slate-400 active:scale-95"
               >
                 <Bell className="w-4 h-4" />
                 <span>Alertas</span>
                 {totalNotificationsCount > 0 && (
-                  <span className="absolute top-0.5 right-3 w-2 h-2 rounded-full bg-rose-500" />
+                  <span className="absolute top-0.5 right-4 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
+                    {totalNotificationsCount}
+                  </span>
                 )}
               </button>
             )}

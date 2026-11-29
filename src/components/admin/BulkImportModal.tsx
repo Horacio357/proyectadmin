@@ -186,8 +186,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
         {/* Vista Previa de Resultados antes de Impactar */}
         {preview && (
           <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="p-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="p-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex sm:block items-center justify-between">
                 <span className="text-[11px] text-emerald-800 dark:text-emerald-300 font-semibold flex items-center gap-1">
                   <Users className="w-3.5 h-3.5" />
                   Nuevos Legajos
@@ -197,7 +197,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
                 </span>
               </div>
 
-              <div className="p-3 rounded-2xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800">
+              <div className="p-3 rounded-2xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 flex sm:block items-center justify-between">
                 <span className="text-[11px] text-sky-800 dark:text-sky-300 font-semibold flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Actualizados
@@ -207,7 +207,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
                 </span>
               </div>
 
-              <div className="p-3 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
+              <div className="p-3 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 flex sm:block items-center justify-between">
                 <span className="text-[11px] text-indigo-800 dark:text-indigo-300 font-semibold flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5" />
                   Turnos Detectados

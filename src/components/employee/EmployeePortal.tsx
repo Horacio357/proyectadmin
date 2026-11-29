@@ -83,6 +83,7 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showFaultModal, setShowFaultModal] = useState(false);
   const [showCredentialModal, setShowCredentialModal] = useState(false);
+  const [calendarMobileView, setCalendarMobileView] = useState<'compact' | 'cards'>('compact');
   const [faultSystem, setFaultSystem] = useState<MechanicalSystemType>('FRENOS_NEUMATICA');
   const [faultPriority, setFaultPriority] = useState<IncidentPriority>('ALTA_FIN_VUELTA');
   const [faultDesc, setFaultDesc] = useState('');
@@ -344,12 +345,12 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
           </div>
         </div>
 
-        {/* Botones de Acción del Trabajador */}
-        <div className="z-10 flex flex-wrap items-center gap-2">
+        {/* Botones de Acción del Trabajador (Grilla táctil en celular, fila en tablet/desktop) */}
+        <div className="z-10 w-full md:w-auto grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowCredentialModal(true)}
-            className="flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-extrabold shadow-sm transition-all active:scale-95"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-extrabold shadow-sm transition-all active:scale-95"
             title="Exhibir Credencial Operativa Digital con QR para controles de ruta o cabecera"
           >
             <FileCheck2 className="w-4 h-4 text-sky-400" />
@@ -360,7 +361,7 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
             <button
               type="button"
               onClick={() => setShowFaultModal(true)}
-              className="flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm transition-all active:scale-95"
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm transition-all active:scale-95"
             >
               <Wrench className="w-4 h-4" />
               <span>Reportar Falla a Taller</span>
@@ -375,7 +376,7 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
                 ? 'Solo disponible para personal activo y homologado'
                 : 'Enviar pedido de cambio, permuta 1 a 1 o franco'
             }
-            className="flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md shadow-sky-600/20 hover:shadow-lg hover:shadow-sky-500/25 hover:-translate-y-px transition-all duration-200 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:translate-y-0"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md shadow-sky-600/20 hover:shadow-lg hover:shadow-sky-500/25 hover:-translate-y-px transition-all duration-200 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:translate-y-0"
           >
             <Send className="w-4 h-4" />
             <span>Solicitar Cambio de Turno / Franco</span>
@@ -752,20 +753,54 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
 
       {/* Calendario Mensual Visual Responsivo del Operativo */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-card space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
             <Calendar className="w-5 h-5 text-sky-600 dark:text-sky-400" />
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               Mi Diagrama Mensual: {MONTH_NAMES[roster.mes - 1]} {roster.anio}
             </h2>
           </div>
-          <span className="text-xs text-slate-500">
-            Vista individual de turnos y descansos
-          </span>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2">
+            {/* Selector de vista en celulares y tablets (< lg) */}
+            <div className="lg:hidden flex items-center bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200/80 dark:border-slate-800 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setCalendarMobileView('compact')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                  calendarMobileView === 'compact'
+                    ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                7 Cols Compacto
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarMobileView('cards')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                  calendarMobileView === 'cards'
+                    ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Tarjetas Detalle
+              </button>
+            </div>
+            <span className="hidden lg:inline text-xs text-slate-500">
+              Vista individual de turnos y descansos
+            </span>
+          </div>
         </div>
 
-        {/* Matriz Calendario mensual adaptativa (2 columnas en móviles pequeños, 4 en medianos, 7 en laptops/desktop) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+        {/* Matriz Calendario mensual adaptativa: 7 columnas compactas en móvil/tablet cuando calendarMobileView === 'compact', o tarjetas detalladas */}
+        <div
+          className={
+            calendarMobileView === 'compact'
+              ? 'grid grid-cols-7 gap-1 sm:gap-2'
+              : 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2'
+          }
+        >
           {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
             const shift = userAssignments[day] || 'F';
             const shiftDef = SHIFTS[shift] || SHIFTS.F;
@@ -776,8 +811,12 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
             return (
               <div
                 key={day}
-                title={dayAlert ? `${dayAlert.title}: ${dayAlert.message}` : undefined}
-                className={`p-2.5 sm:p-3 rounded-2xl border transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xs flex flex-col justify-between h-20 sm:h-24 relative ${
+                title={dayAlert ? `${dayAlert.title}: ${dayAlert.message}` : `${shiftDef.label} (${shiftDef.timeRange})`}
+                className={`rounded-xl sm:rounded-2xl border transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xs flex flex-col justify-between relative ${
+                  calendarMobileView === 'compact'
+                    ? 'p-1.5 sm:p-2.5 lg:p-3 min-h-[58px] sm:h-20 lg:h-24'
+                    : 'p-2.5 sm:p-3 h-20 sm:h-24'
+                } ${
                   dayAlert?.severity === 'DANGER'
                     ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-300 dark:border-rose-700'
                     : dayAlert?.severity === 'WARNING'
@@ -789,29 +828,40 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
                     : 'bg-slate-50/80 hover:bg-white dark:bg-slate-950/40 border-slate-200/90 dark:border-slate-800'
                 }`}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-0.5">
                   <span
-                    className={`text-xs font-bold tabular-nums flex items-center gap-1 ${
+                    className={`font-bold tabular-nums flex items-center gap-0.5 ${
+                      calendarMobileView === 'compact'
+                        ? 'text-[10px] sm:text-xs'
+                        : 'text-xs'
+                    } ${
                       isWeekend ? 'text-amber-700 dark:text-amber-400' : 'text-slate-600 dark:text-slate-400'
                     }`}
                   >
-                    <span>{DAY_NAMES_SHORT[dayOfWeek]} {day}</span>
+                    <span className={calendarMobileView === 'compact' ? 'hidden sm:inline' : ''}>
+                      {DAY_NAMES_SHORT[dayOfWeek]}{' '}
+                    </span>
+                    <span>{day}</span>
                     {dayAlert && (
                       <span
-                        className={`w-2 h-2 rounded-full ${
+                        className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
                           dayAlert.severity === 'DANGER' ? 'bg-rose-500 animate-pulse' : 'bg-amber-500'
                         }`}
                       />
                     )}
                   </span>
                   <span
-                    className={`w-5 h-5 sm:w-6 sm:h-6 rounded-lg flex items-center justify-center font-black text-xs border shadow-xs ${shiftDef.badgeBg}`}
+                    className={`rounded-md sm:rounded-lg flex items-center justify-center font-black border shadow-xs ${
+                      calendarMobileView === 'compact'
+                        ? 'w-5 h-5 sm:w-6 sm:h-6 text-[10px] sm:text-xs'
+                        : 'w-5 h-5 sm:w-6 sm:h-6 text-xs'
+                    } ${shiftDef.badgeBg}`}
                   >
                     {shift}
                   </span>
                 </div>
 
-                <div>
+                <div className={calendarMobileView === 'compact' ? 'hidden sm:block' : ''}>
                   <span className="font-bold text-xs text-slate-800 dark:text-slate-200 block truncate">
                     {shiftDef.shortLabel}
                   </span>
@@ -819,6 +869,12 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
                     {dayAlert ? `⚠️ ${dayAlert.title}` : shiftDef.timeRange}
                   </span>
                 </div>
+
+                {calendarMobileView === 'compact' && (
+                  <span className="sm:hidden text-[9px] font-semibold text-slate-500 dark:text-slate-400 truncate text-center">
+                    {DAY_NAMES_SHORT[dayOfWeek]}
+                  </span>
+                )}
               </div>
             );
           })}

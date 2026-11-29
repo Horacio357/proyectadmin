@@ -489,10 +489,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
 
     if (viewport.w < 640 || !spotlightRect) {
       const targetInLowerArea = spotlightRect && spotlightRect.top > 180;
+      const bottomOffset = viewport.w < 768 ? '74px' : '16px';
       return {
         left: '12px',
         right: '12px',
-        ...(targetInLowerArea ? { top: '10px' } : { bottom: '12px' }),
+        ...(targetInLowerArea ? { top: '10px' } : { bottom: bottomOffset }),
       };
     }
 

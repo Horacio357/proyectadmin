@@ -197,7 +197,7 @@ const MatrixCellBase: React.FC<MatrixCellProps> = ({
                   }
                 : undefined
             }
-            className="fixed bottom-4 left-4 right-4 md:bottom-auto md:right-auto z-[65] bg-white dark:bg-slate-950 border border-slate-200/90 dark:border-slate-700 shadow-popover dark:shadow-2xl rounded-2xl md:rounded-xl p-3 md:p-2.5 text-left animate-popover"
+            className="fixed bottom-20 left-3 right-3 md:bottom-auto md:right-auto z-[65] max-h-[75dvh] overflow-y-auto bg-white dark:bg-slate-950 border border-slate-200/90 dark:border-slate-700 shadow-popover dark:shadow-2xl rounded-2xl md:rounded-xl p-3.5 md:p-2.5 text-left animate-popover"
           >
             <div className="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400 mb-2 px-1 flex items-center justify-between">
               <span>
