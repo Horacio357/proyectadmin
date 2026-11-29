@@ -775,7 +775,38 @@ export const App: React.FC = () => {
       setRequirements(freshRequirements);
       setFleetUnits(freshFleetUnits);
       setIncidents(freshIncidents);
-      showToast('Datos reiniciados al estado demo.');
+      setUndoStack([]);
+      setRedoStack([]);
+      showToast('Datos restaurados al estado de demostración.');
+    }
+  };
+
+  // Borrar todos los datos de prueba para iniciar desde cero con datos reales
+  const handleClearDemoData = () => {
+    if (
+      window.confirm(
+        '¿Deseas borrar todos los empleados, turnos, solicitudes y órdenes de taller de prueba para comenzar desde cero con tus datos reales?\n\n(Podrás cargar tu propio Excel/CSV o registrar tu personal manualmente, y si lo necesitas podrás restaurar la demo en cualquier momento).'
+      )
+    ) {
+      const { adminOnlyEmployees, emptyRoster, cleanFleetUnits } =
+        storageService.clearDemoDataForProduction(currentYear, currentMonth);
+
+      setEmployees(adminOnlyEmployees);
+      if (adminOnlyEmployees[0]) {
+        setCurrentUserId(adminOnlyEmployees[0].id);
+      }
+      setRoster(emptyRoster);
+      setSuggestions([]);
+      setIncidents([]);
+      setFleetUnits(cleanFleetUnits);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedEmployee360Id(null);
+      setActiveTab('staff');
+
+      showToast(
+        '🚀 Datos de prueba eliminados. Base lista para importar tu Excel/CSV o registrar tu personal real.'
+      );
     }
   };
 
@@ -1303,6 +1334,7 @@ export const App: React.FC = () => {
         isTelegramLive={isTelegramLive}
         totalNotificationsCount={totalNotificationsCount}
         onResetData={handleResetData}
+        onClearDemoData={handleClearDemoData}
         onExportExcel={handleExportExcel}
         pendingRequestsCount={pendingRequestsCount}
         pendingProfilesCount={pendingProfilesCount}
@@ -1351,6 +1383,9 @@ export const App: React.FC = () => {
               onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
               onExportExcel={handleExportExcel}
               onOpenBulkImport={() => setIsBulkImportOpen(true)}
+              onClearDemoData={handleClearDemoData}
+              onResetData={handleResetData}
+              onNavigateToStaff={() => setActiveTab('staff')}
             />
           )}
 
@@ -1409,6 +1444,8 @@ export const App: React.FC = () => {
               onApproveProfile={handleApproveProfile}
               onDenyProfile={handleDenyProfile}
               onOpenBulkImport={() => setIsBulkImportOpen(true)}
+              onClearDemoData={handleClearDemoData}
+              onResetData={handleResetData}
             />
           )}
         </div>

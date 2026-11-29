@@ -49,6 +49,9 @@ import {
   Upload,
   Siren,
   ShieldCheck,
+  Trash2,
+  UserPlus,
+  RotateCcw,
 } from 'lucide-react';
 
 interface ShiftMatrixProps {
@@ -73,6 +76,9 @@ interface ShiftMatrixProps {
   onOpenAIOptimizer: () => void;
   onExportExcel: () => void;
   onOpenBulkImport?: () => void;
+  onClearDemoData?: () => void;
+  onResetData?: () => void;
+  onNavigateToStaff?: () => void;
 }
 
 export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
@@ -92,6 +98,9 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
   onOpenAIOptimizer,
   onExportExcel,
   onOpenBulkImport,
+  onClearDemoData,
+  onResetData,
+  onNavigateToStaff,
 }) => {
   const [selectedPuesto, setSelectedPuesto] = useState<JobPosition | 'TODOS'>('TODOS');
   const [searchTerm, setSearchTerm] = useState('');
@@ -467,6 +476,19 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
             </button>
           )}
 
+          {/* Botón Borrar Datos de Prueba para Iniciar con Datos Reales */}
+          {onClearDemoData && filteredEmployees.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearDemoData}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 text-xs font-bold border border-rose-200 dark:border-rose-800 shadow-xs transition-all duration-150 active:scale-95"
+              title="Borrar todos los datos de prueba para comenzar desde cero con datos reales"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Borrar Datos Demo</span>
+            </button>
+          )}
+
           {/* Botón Optimizar con IA */}
           <button
             type="button"
@@ -626,8 +648,45 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
           {/* Lista de Tarjetas del Personal para el Día Seleccionado (1 columna en celular, 2 en tablet md+) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {filteredEmployees.length === 0 ? (
-              <div className="md:col-span-2 p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-card">
-                No se encontró personal operativo con los filtros actuales.
+              <div className="md:col-span-2 p-8 text-center text-xs bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-card space-y-3">
+                <p className="font-extrabold text-sm text-slate-900 dark:text-white">
+                  🚀 Base de Datos Limpia — Lista para Cargar tus Datos Reales
+                </p>
+                <p className="text-slate-500 dark:text-slate-400">
+                  Importa tu Excel/CSV con choferes, mecánicos, inspectores y turnos reales, o regístralos manualmente.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {onOpenBulkImport && (
+                    <button
+                      type="button"
+                      onClick={onOpenBulkImport}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-xs transition-all active:scale-95"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Importar Excel / CSV</span>
+                    </button>
+                  )}
+                  {onNavigateToStaff && (
+                    <button
+                      type="button"
+                      onClick={onNavigateToStaff}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold shadow-xs transition-all active:scale-95"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Registrar Personal</span>
+                    </button>
+                  )}
+                  {onResetData && (
+                    <button
+                      type="button"
+                      onClick={onResetData}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold transition-all active:scale-95"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Restaurar Demo</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               filteredEmployees.map((emp, empIdx) => {
@@ -945,7 +1004,46 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                         colSpan={daysArray.length + 4}
                         className="p-10 text-center text-slate-500 dark:text-slate-400 text-xs"
                       >
-                        No se encontró personal operativo con los filtros actuales.
+                        <div className="max-w-lg mx-auto space-y-3">
+                          <p className="font-extrabold text-sm text-slate-900 dark:text-white">
+                            🚀 Base de Datos Limpia — Lista para Cargar tus Datos Reales
+                          </p>
+                          <p className="text-slate-500 dark:text-slate-400">
+                            Importa tu Excel/CSV con choferes, mecánicos, inspectores y turnos reales, o regístralos manualmente.
+                          </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            {onOpenBulkImport && (
+                              <button
+                                type="button"
+                                onClick={onOpenBulkImport}
+                                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-xs transition-all active:scale-95"
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>Importar Excel / CSV</span>
+                              </button>
+                            )}
+                            {onNavigateToStaff && (
+                              <button
+                                type="button"
+                                onClick={onNavigateToStaff}
+                                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold shadow-xs transition-all active:scale-95"
+                              >
+                                <UserPlus className="w-3.5 h-3.5" />
+                                <span>Registrar Personal</span>
+                              </button>
+                            )}
+                            {onResetData && (
+                              <button
+                                type="button"
+                                onClick={onResetData}
+                                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold transition-all active:scale-95"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Restaurar Datos Demo</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   ) : (

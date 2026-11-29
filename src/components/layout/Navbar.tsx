@@ -23,6 +23,7 @@ import {
   Search,
   Bell,
   Send,
+  Trash2,
 } from 'lucide-react';
 import { Employee, RosterAuditSummary, ThemeMode } from '../../types';
 import { MONTH_NAMES, POSITION_CONFIG } from '../../data/constants';
@@ -44,6 +45,7 @@ interface NavbarProps {
   isTelegramLive?: boolean;
   totalNotificationsCount?: number;
   onResetData: () => void;
+  onClearDemoData?: () => void;
   onExportExcel: () => void;
   pendingRequestsCount: number;
   pendingProfilesCount?: number;
@@ -75,6 +77,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isTelegramLive = false,
   totalNotificationsCount = 0,
   onResetData,
+  onClearDemoData,
   onExportExcel,
   pendingRequestsCount,
   pendingProfilesCount = 0,
@@ -404,12 +407,25 @@ export const Navbar: React.FC<NavbarProps> = ({
             <Key className="w-4 h-4 text-amber-500" />
           </button>
 
+          {/* Borrar Datos Demo / Iniciar con Datos Reales (Desktop lg+) */}
+          {isSuperAdmin && onClearDemoData && (
+            <button
+              type="button"
+              onClick={onClearDemoData}
+              className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200/90 dark:border-rose-800/80 text-xs font-bold shadow-xs transition-all duration-150 active:scale-95 flex-shrink-0"
+              title="Borrar todos los datos de prueba para comenzar desde cero con datos reales"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden 2xl:inline">Iniciar Real</span>
+            </button>
+          )}
+
           {/* Reset Demo Data (Desktop lg+) */}
           <button
             type="button"
             onClick={onResetData}
             className="hidden lg:flex p-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all duration-150 active:scale-95 flex-shrink-0"
-            title="Reiniciar datos iniciales demo"
+            title="Restaurar datos iniciales de demostración"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
@@ -852,19 +868,35 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Acciones del menú móvil */}
-          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
             {isSuperAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  onExportExcel();
-                  setMobileMenuOpen(false);
-                }}
-                className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Exportar Excel</span>
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onExportExcel();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Exportar Excel</span>
+                </button>
+
+                {onClearDemoData && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearDemoData();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center gap-1 text-xs text-rose-600 dark:text-rose-400 font-bold"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Borrar Demo (Iniciar Real)</span>
+                  </button>
+                )}
+              </div>
             )}
 
             <div className="flex items-center gap-2 ml-auto">
@@ -900,7 +932,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   setMobileMenuOpen(false);
                 }}
                 className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                title="Reset"
+                title="Restaurar Demo"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>

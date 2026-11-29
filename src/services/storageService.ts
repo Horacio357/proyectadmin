@@ -30,6 +30,7 @@ const STORAGE_KEYS = {
   FLEET_UNITS: 'turnosmart_fleet_units_v1',
   MECHANICAL_INCIDENTS: 'turnosmart_mech_incidents_v1',
   TELEGRAM_BOT_TOKEN: 'turnosmart_telegram_token_v1',
+  PRODUCTION_MODE: 'turnosmart_production_mode_v1',
 };
 
 export interface TutorialProgress {
@@ -147,21 +148,36 @@ export const storageService = {
       raw = localStorage.getItem(STORAGE_KEYS.ROSTER);
     }
 
+    const buildDefaultForMode = (): MonthlyRoster => {
+      if (localStorage.getItem(STORAGE_KEYS.PRODUCTION_MODE) === 'true') {
+        return {
+          id: `roster-${year}-${month}-prod`,
+          mes: month,
+          anio: year,
+          nombre: `Diagrama Operativo Oficial`,
+          estado: 'BORRADOR',
+          asignaciones: {},
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return generateInitialAssignments(year, month);
+    };
+
     if (!raw) {
-      const initial = generateInitialAssignments(year, month);
+      const initial = buildDefaultForMode();
       this.saveRoster(initial);
       return initial;
     }
     try {
       const parsed: MonthlyRoster = JSON.parse(raw);
       if (parsed.anio !== year || parsed.mes !== month) {
-        const initial = generateInitialAssignments(year, month);
+        const initial = buildDefaultForMode();
         this.saveRoster(initial);
         return initial;
       }
       return parsed;
     } catch {
-      const initial = generateInitialAssignments(year, month);
+      const initial = buildDefaultForMode();
       this.saveRoster(initial);
       return initial;
     }
@@ -242,6 +258,7 @@ export const storageService = {
   },
 
   resetAllData(): void {
+    localStorage.removeItem(STORAGE_KEYS.PRODUCTION_MODE);
     localStorage.removeItem(STORAGE_KEYS.EMPLOYEES);
     localStorage.removeItem(STORAGE_KEYS.ROSTER);
     localStorage.removeItem(STORAGE_KEYS.SUGGESTIONS);
@@ -259,6 +276,69 @@ export const storageService = {
       }
       keysToRemove.forEach((k) => localStorage.removeItem(k));
     }
+  },
+
+  clearDemoDataForProduction(year: number = 2026, month: number = 11): {
+    adminOnlyEmployees: Employee[];
+    emptyRoster: MonthlyRoster;
+    cleanFleetUnits: FleetUnit[];
+  } {
+    localStorage.setItem(STORAGE_KEYS.PRODUCTION_MODE, 'true');
+
+    // 1. Limpiar claves dinámicas de meses anteriores
+    if (typeof localStorage !== 'undefined') {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith('turnosmart_roster_')) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    }
+
+    // 2. Conservar únicamente la cuenta de Gerencia (SUPER_ADMIN) sin empleados operativos de prueba
+    const adminOnlyEmployees = INITIAL_EMPLOYEES.filter((e) => e.role === 'SUPER_ADMIN');
+    this.saveEmployees(adminOnlyEmployees);
+    if (adminOnlyEmployees[0]) {
+      this.saveCurrentUserId(adminOnlyEmployees[0].id);
+    }
+
+    // 3. Crear diagrama mensual en blanco para comenzar de cero
+    const emptyRoster: MonthlyRoster = {
+      id: `roster-${year}-${month}-prod`,
+      mes: month,
+      anio: year,
+      nombre: `Diagrama Operativo Oficial`,
+      estado: 'BORRADOR',
+      asignaciones: {},
+      updatedAt: new Date().toISOString(),
+    };
+    this.saveRoster(emptyRoster);
+
+    // 4. Vaciar buzón de solicitudes y órdenes de taller de prueba
+    this.saveSuggestions([]);
+    this.saveMechanicalIncidents([]);
+
+    // 5. Desvincular choferes demo de las unidades de flota
+    const cleanFleetUnits: FleetUnit[] = INITIAL_FLEET_UNITS.map((u) => ({
+      ...u,
+      choferTurnoMId: undefined,
+      choferTurnoTId: undefined,
+      choferTurnoNId: undefined,
+      demoraMinutos: 0,
+      duracionTransitoRealMin: u.duracionTeoricaMin,
+      nivelCongestion: 'FLUIDO',
+      estadoUnidad: u.estadoUnidad === 'RESERVA' ? 'RESERVA' : 'EN_SERVICIO',
+      tramoActual: `${u.cabeceraRelevo} (Unidad lista para asignar chofer real)`,
+    }));
+    this.saveFleetUnits(cleanFleetUnits);
+
+    return {
+      adminOnlyEmployees,
+      emptyRoster,
+      cleanFleetUnits,
+    };
   },
 };
 

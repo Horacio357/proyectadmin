@@ -19,6 +19,7 @@ import {
   FileCheck2,
   Upload,
   Camera,
+  Trash2,
 } from 'lucide-react';
 import { Employee, JobPosition, ProfileStatus } from '../../types';
 import { POSITION_CONFIG } from '../../data/constants';
@@ -32,6 +33,8 @@ interface StaffManagerProps {
   onApproveProfile?: (employeeId: string) => void;
   onDenyProfile?: (employeeId: string, reason: string) => void;
   onOpenBulkImport?: () => void;
+  onClearDemoData?: () => void;
+  onResetData?: () => void;
 }
 
 export const StaffManager: React.FC<StaffManagerProps> = ({
@@ -41,6 +44,8 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
   onApproveProfile,
   onDenyProfile,
   onOpenBulkImport,
+  onClearDemoData,
+  onResetData,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedPuesto, setSelectedPuesto] = useState<JobPosition | 'TODOS'>('TODOS');
@@ -219,6 +224,18 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {onClearDemoData && approvedEmployees.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearDemoData}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold shadow-xs transition-all duration-200 active:scale-95"
+              title="Borrar todo el personal y turnos de prueba para iniciar desde cero con datos reales"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Borrar Datos de Prueba</span>
+            </button>
+          )}
+
           {onOpenBulkImport && (
             <button
               type="button"
@@ -350,12 +367,59 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
       {/* Grid de Tarjetas de Empleados según Estado */}
       <div key={`${profileTab}-${selectedPuesto}`} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 animate-card-in">
         {filteredEmployees.length === 0 ? (
-          <div className="col-span-full p-12 text-center text-slate-500 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl text-sm shadow-card">
-            {profileTab === 'PENDIENTES'
-              ? 'No hay perfiles pendientes de aprobación en este momento.'
-              : profileTab === 'DENEGADOS'
-              ? 'No hay perfiles denegados registrados.'
-              : 'No se encontraron empleados aprobados con el filtro seleccionado.'}
+          <div className="col-span-full p-8 sm:p-10 text-center bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl shadow-card space-y-4">
+            <div className="space-y-1">
+              <p className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white">
+                {approvedEmployees.length === 0 && pendingEmployees.length === 0 && deniedEmployees.length === 0
+                  ? '🚀 Base de Datos Limpia — Lista para Cargar tus Datos Reales'
+                  : profileTab === 'PENDIENTES'
+                  ? 'No hay perfiles pendientes de aprobación en este momento.'
+                  : profileTab === 'DENEGADOS'
+                  ? 'No hay perfiles denegados registrados.'
+                  : 'No se encontraron empleados aprobados con el filtro seleccionado.'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {approvedEmployees.length === 0
+                  ? 'Importa tu planilla Excel (.xlsx) o CSV (.csv) con tus choferes, mecánicos e inspectores reales o regístralos manualmente.'
+                  : 'Puedes cambiar el filtro o agregar nuevo personal.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {onOpenBulkImport && (
+                <button
+                  type="button"
+                  onClick={onOpenBulkImport}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-all active:scale-95"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Importar Personal desde Excel / CSV</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  setShowAddModal(true);
+                }}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-sm transition-all active:scale-95"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Registrar Trabajador Manualmente</span>
+              </button>
+
+              {onResetData && approvedEmployees.length === 0 && (
+                <button
+                  type="button"
+                  onClick={onResetData}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold transition-all active:scale-95"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restaurar Datos Demo</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           filteredEmployees.map((emp) => {
