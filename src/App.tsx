@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import confetti from 'canvas-confetti';
+import { Send } from 'lucide-react';
 import { Navbar, NavTabId } from './components/layout/Navbar';
 import { ShiftMatrix } from './components/matrix/ShiftMatrix';
 import { EmployeePortal } from './components/employee/EmployeePortal';
@@ -8,6 +9,10 @@ import { LegalAuditPanel } from './components/legal/LegalAuditPanel';
 import { StaffManager } from './components/admin/StaffManager';
 import { FleetTrafficPanel } from './components/fleet/FleetTrafficPanel';
 import { AIOptimizerModal } from './components/ai/AIOptimizerModal';
+import {
+  TelegramCopilotDrawer,
+  CopilotChatMessage,
+} from './components/ai/TelegramCopilotDrawer';
 import { ApiKeyModal } from './components/common/ApiKeyModal';
 import { EmployeeDrawer360 } from './components/common/EmployeeDrawer360';
 import { CommandPaletteModal } from './components/common/CommandPaletteModal';
@@ -33,6 +38,15 @@ import {
 } from './types';
 import { storageService, TutorialProgress } from './services/storageService';
 import { auditEntireRoster, getEmployeeDocumentSummary } from './services/legalEngine';
+import { generateHeuristicRoster } from './services/aiOptimizer';
+import {
+  CopilotAction,
+  pollTelegramUpdates,
+  processCopilotMessage,
+  sendTelegramReply,
+  TelegramBotInfo,
+  verifyTelegramBotToken,
+} from './services/aiCopilotService';
 import { exportRosterToExcel } from './services/excelExport';
 import { applyBulkImportToState, BulkImportPreviewResult } from './services/excelImport';
 import { BulkImportModal } from './components/admin/BulkImportModal';
@@ -85,6 +99,35 @@ export const App: React.FC = () => {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedEmployee360Id, setSelectedEmployee360Id] = useState<string | null>(null);
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+
+  // Copiloto IA Operativo & Puente Bidireccional con Telegram Bot
+  const [isTelegramCopilotOpen, setIsTelegramCopilotOpen] = useState(false);
+  const [copilotReferenceDay, setCopilotReferenceDay] = useState<number>(10);
+  const [isCopilotProcessing, setIsCopilotProcessing] = useState(false);
+  const [telegramToken, setTelegramToken] = useState<string>(() =>
+    storageService.getTelegramBotToken()
+  );
+  const [isTelegramLive, setIsTelegramLive] = useState(false);
+  const [telegramBotInfo, setTelegramBotInfo] = useState<TelegramBotInfo | null>(null);
+  const [telegramError, setTelegramError] = useState<string | null>(null);
+  const telegramOffsetRef = useRef<number>(0);
+  const [copilotMessages, setCopilotMessages] = useState<CopilotChatMessage[]>(() => [
+    {
+      id: 'msg-welcome-1',
+      sender: 'BOT',
+      text:
+        '👋 **¡Hola! Soy el Copiloto IA & Bot de Telegram de TurnoSmart.**\n' +
+        'Puedo responderte al instante quiénes trabajan hoy, buscar y asignar reemplazos S.O.S. legales, acomodar los horarios del mes sin infracciones o reportar el estado de tránsito y taller.\n\n' +
+        '¿Qué necesitas hacer ahora?',
+      timestamp: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+      suggestedButtons: [
+        { label: '📋 ¿A quién le toca ir hoy (Día 10)?', promptToSend: '¿A quién le toca ir hoy día 10?' },
+        { label: '🚨 Faltó Benítez hoy, buscar S.O.S.', promptToSend: 'Faltó Benítez el día 10, buscame reemplazo' },
+        { label: '✨ Acomodame estos horarios', promptToSend: 'Acomodame estos horarios sin infracciones' },
+        { label: '📊 Dame el parte diario', promptToSend: 'Dame el parte diario' },
+      ],
+    },
+  ]);
 
   // Usuario simulado actual
   const [currentUserId, setCurrentUserId] = useState<string>(() => storageService.getCurrentUserId());
@@ -1008,6 +1051,215 @@ export const App: React.FC = () => {
     }
   };
 
+  // Ejecutar acciones reales disparadas por el Copiloto IA o desde el Bot de Telegram
+  const executeCopilotAction = (action: CopilotAction) => {
+    switch (action.type) {
+      case 'UPDATE_SHIFT': {
+        handleUpdateShift(action.employeeId, action.day, action.newShift);
+        break;
+      }
+      case 'BULK_UPDATE_SHIFT': {
+        pushUndoSnapshot(roster.asignaciones);
+        setRoster((prev) => {
+          const empAssigns = { ...(prev.asignaciones[action.employeeId] || {}) };
+          for (let d = action.fromDay; d <= action.toDay; d++) {
+            empAssigns[d] = action.newShift;
+          }
+          const updated: MonthlyRoster = {
+            ...prev,
+            asignaciones: {
+              ...prev.asignaciones,
+              [action.employeeId]: empAssigns,
+            },
+            updatedAt: new Date().toISOString(),
+          };
+          storageService.saveRoster(updated);
+          return updated;
+        });
+        showToast(
+          `🤖 Chat IA/Telegram: ${action.employeeName} asignado a ${action.newShift} (días ${action.fromDay} al ${action.toDay}).`
+        );
+        break;
+      }
+      case 'APPLY_SOS_REPLACEMENT': {
+        pushUndoSnapshot(roster.asignaciones);
+        handleApplyEmergencyReplacement(
+          action.absentEmployeeId,
+          action.replacementEmployeeId,
+          action.day,
+          action.targetShift
+        );
+        break;
+      }
+      case 'OPTIMIZE_ROSTER': {
+        const solved = generateHeuristicRoster(
+          employees,
+          requirements,
+          roster.anio,
+          roster.mes
+        );
+        handleApplyOptimization(solved.assignments);
+        break;
+      }
+      case 'DISPATCH_RESERVE_UNIT': {
+        handleDispatchReserveUnit(action.delayedUnitId, action.reserveUnitId);
+        break;
+      }
+      case 'CREATE_FRANCO_REQUEST': {
+        handleSubmitRequest({
+          id: `sug-tg-${Date.now()}`,
+          usuarioId: action.employeeId,
+          usuarioNombre: action.employeeName,
+          puesto: action.puesto,
+          dia: action.day,
+          mes: roster.mes,
+          anio: roster.anio,
+          tipo: 'PEDIDO_FRANCO',
+          turnoActual: action.currentShift,
+          turnoDeseado: 'F',
+          motivo: action.motivo,
+          estado: 'PENDIENTE',
+          fechaCreacion: new Date().toISOString(),
+        });
+        break;
+      }
+      case 'CREATE_WORKSHOP_INCIDENT': {
+        handleCreateIncident({
+          id: `inc-tg-${Date.now()}`,
+          unitId: action.unitId,
+          interno: action.interno,
+          patente: action.patente,
+          reportadoPorId: action.employeeId,
+          reportadoPorNombre: action.employeeName,
+          sistema: 'FRENOS_NEUMATICA',
+          prioridad: 'ALTA_FIN_VUELTA',
+          descripcion: action.descripcion,
+          estado: 'ABIERTA',
+          fechaReporte: new Date().toISOString(),
+        });
+        break;
+      }
+      case 'UNDO_LAST_CHANGE': {
+        handleUndo();
+        break;
+      }
+    }
+  };
+
+  // Procesar un mensaje enviado desde el Chat IA Web o recibido desde Telegram
+  const handleSendCopilotMessage = async (
+    text: string,
+    viaTelegram?: { chatId: number; senderLabel: string }
+  ) => {
+    const nowTime = new Date().toLocaleTimeString('es-AR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const userMsg: CopilotChatMessage = {
+      id: `msg-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sender: 'USER',
+      senderLabel: viaTelegram?.senderLabel,
+      viaTelegram: Boolean(viaTelegram),
+      text,
+      timestamp: nowTime,
+    };
+
+    setCopilotMessages((prev) => [...prev, userMsg]);
+    setIsCopilotProcessing(true);
+
+    try {
+      const response = await processCopilotMessage(text, {
+        employees,
+        roster,
+        requirements,
+        fleetUnits,
+        incidents,
+        suggestions,
+        currentUser,
+        currentDay: copilotReferenceDay,
+        canUndo: undoStack.length > 0,
+      });
+
+      if (response.executedAction) {
+        executeCopilotAction(response.executedAction);
+      }
+
+      const botMsg: CopilotChatMessage = {
+        id: `msg-b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sender: 'BOT',
+        viaTelegram: Boolean(viaTelegram),
+        text: response.replyText,
+        timestamp: new Date().toLocaleTimeString('es-AR', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        executedAction: response.executedAction,
+        suggestedButtons: response.suggestedButtons,
+      };
+
+      setCopilotMessages((prev) => [...prev, botMsg]);
+
+      if (viaTelegram && telegramToken) {
+        await sendTelegramReply(telegramToken, viaTelegram.chatId, response.replyText);
+      }
+    } finally {
+      setIsCopilotProcessing(false);
+    }
+  };
+
+  // Conectar un Bot real de Telegram (@BotFather)
+  const handleConnectTelegram = async (token: string) => {
+    setTelegramError(null);
+    try {
+      const info = await verifyTelegramBotToken(token);
+      setTelegramToken(token);
+      storageService.saveTelegramBotToken(token);
+      setTelegramBotInfo(info);
+      setIsTelegramLive(true);
+      showToast(`📲 Bot de Telegram @${info.username} conectado en vivo.`);
+    } catch (err: any) {
+      setTelegramError(err?.message || 'No se pudo validar el Token con Telegram.');
+      setIsTelegramLive(false);
+    }
+  };
+
+  const handleDisconnectTelegram = () => {
+    setIsTelegramLive(false);
+    setTelegramBotInfo(null);
+    showToast('Puente de Telegram desconectado.');
+  };
+
+  // Bucle Long-Polling para escuchar mensajes entrantes desde la app de Telegram en tiempo real
+  const latestTelegramHandlerRef = useRef(handleSendCopilotMessage);
+  latestTelegramHandlerRef.current = handleSendCopilotMessage;
+
+  useEffect(() => {
+    if (!isTelegramLive || !telegramToken) return;
+    let cancelled = false;
+
+    const timer = window.setInterval(async () => {
+      if (cancelled) return;
+      try {
+        const incoming = await pollTelegramUpdates(telegramToken, telegramOffsetRef.current);
+        for (const msg of incoming) {
+          telegramOffsetRef.current = Math.max(telegramOffsetRef.current, msg.updateId + 1);
+          await latestTelegramHandlerRef.current(msg.text, {
+            chatId: msg.chatId,
+            senderLabel: msg.senderUsername ? `@${msg.senderUsername}` : msg.senderName,
+          });
+        }
+      } catch (err) {
+        console.warn('Error en polling de Telegram:', err);
+      }
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isTelegramLive, telegramToken]);
+
   const pendingRequestsCount = suggestions.filter((s) => s.estado === 'PENDIENTE').length;
   const pendingProfilesCount = employees.filter(
     (e) => e.role === 'OPERATIVO' && e.estadoPerfil === 'PENDIENTE'
@@ -1047,6 +1299,8 @@ export const App: React.FC = () => {
         onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
+        onOpenTelegramCopilot={() => setIsTelegramCopilotOpen(true)}
+        isTelegramLive={isTelegramLive}
         totalNotificationsCount={totalNotificationsCount}
         onResetData={handleResetData}
         onExportExcel={handleExportExcel}
@@ -1159,6 +1413,48 @@ export const App: React.FC = () => {
           )}
         </div>
       </main>
+
+      {/* Botón Flotante (FAB) Copiloto IA & Telegram Bot */}
+      {!isTelegramCopilotOpen && (
+        <button
+          type="button"
+          onClick={() => setIsTelegramCopilotOpen(true)}
+          title="Abrir Chat Copiloto IA y Bot de Telegram"
+          className="no-print fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-[52] flex items-center gap-2 px-4 py-3 rounded-2xl bg-gradient-to-r from-[#0088cc] via-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-lg shadow-sky-600/30 hover:shadow-xl hover:-translate-y-0.5 transition-all active:scale-95"
+        >
+          <Send className="w-4 h-4 -rotate-12" />
+          <span>Chat IA / Telegram</span>
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isTelegramLive ? 'bg-emerald-300 animate-ping' : 'bg-sky-200'
+            }`}
+          />
+        </button>
+      )}
+
+      {/* Drawer Lateral: Copiloto IA Operativo & Puente en Vivo con Telegram Bot */}
+      <TelegramCopilotDrawer
+        isOpen={isTelegramCopilotOpen}
+        onClose={() => setIsTelegramCopilotOpen(false)}
+        currentUser={currentUser}
+        year={currentYear}
+        month={currentMonth}
+        daysInMonth={getDaysInMonth(currentYear, currentMonth)}
+        referenceDay={copilotReferenceDay}
+        onChangeReferenceDay={setCopilotReferenceDay}
+        messages={copilotMessages}
+        isProcessing={isCopilotProcessing}
+        onSendMessage={(txt) => handleSendCopilotMessage(txt)}
+        onClearChat={() =>
+          setCopilotMessages((prev) => (prev.length > 0 ? [prev[0]] : []))
+        }
+        telegramToken={telegramToken}
+        isTelegramLive={isTelegramLive}
+        telegramBotInfo={telegramBotInfo}
+        telegramError={telegramError}
+        onConnectTelegram={handleConnectTelegram}
+        onDisconnectTelegram={handleDisconnectTelegram}
+      />
 
       {/* Inspector Lateral Deslizante: Ficha 360° del Empleado */}
       <EmployeeDrawer360

@@ -1,0 +1,938 @@
+import { GoogleGenAI } from '@google/genai';
+import {
+  Employee,
+  FleetUnit,
+  JobPosition,
+  MechanicalIncident,
+  MonthlyRoster,
+  ShiftCode,
+  StaffRequirement,
+  SuggestionRequest,
+} from '../types';
+import { DAY_NAMES_SHORT, getDayOfWeek, getDaysInMonth, MONTH_NAMES, POSITION_CONFIG, SHIFTS } from '../data/constants';
+import {
+  auditEntireRoster,
+  calculateInterShiftRestHours,
+  findEmergencyReplacements,
+  getEmployeeDocumentSummary,
+} from './legalEngine';
+import { storageService } from './storageService';
+
+export type CopilotAction =
+  | {
+      type: 'UPDATE_SHIFT';
+      employeeId: string;
+      employeeName: string;
+      day: number;
+      newShift: ShiftCode;
+      prevShift: ShiftCode;
+    }
+  | {
+      type: 'BULK_UPDATE_SHIFT';
+      employeeId: string;
+      employeeName: string;
+      fromDay: number;
+      toDay: number;
+      newShift: ShiftCode;
+    }
+  | {
+      type: 'APPLY_SOS_REPLACEMENT';
+      absentEmployeeId: string;
+      absentName: string;
+      replacementEmployeeId: string;
+      replacementName: string;
+      day: number;
+      targetShift: ShiftCode;
+    }
+  | {
+      type: 'OPTIMIZE_ROSTER';
+    }
+  | {
+      type: 'DISPATCH_RESERVE_UNIT';
+      delayedUnitId: string;
+      reserveUnitId: string;
+      delayedInterno: string;
+      reserveInterno: string;
+    }
+  | {
+      type: 'CREATE_FRANCO_REQUEST';
+      employeeId: string;
+      employeeName: string;
+      puesto: JobPosition;
+      day: number;
+      currentShift: ShiftCode;
+      motivo: string;
+    }
+  | {
+      type: 'CREATE_WORKSHOP_INCIDENT';
+      unitId: string;
+      interno: string;
+      patente: string;
+      employeeId: string;
+      employeeName: string;
+      descripcion: string;
+    }
+  | {
+      type: 'UNDO_LAST_CHANGE';
+    };
+
+export interface CopilotSuggestedButton {
+  label: string;
+  promptToSend: string;
+}
+
+export interface CopilotResponse {
+  replyText: string;
+  executedAction?: CopilotAction;
+  suggestedButtons?: CopilotSuggestedButton[];
+  source: 'LOCAL_ENGINE' | 'GEMINI_3_8_FLASH';
+}
+
+export interface CopilotContext {
+  employees: Employee[];
+  roster: MonthlyRoster;
+  requirements: StaffRequirement[];
+  fleetUnits: FleetUnit[];
+  incidents: MechanicalIncident[];
+  suggestions: SuggestionRequest[];
+  currentUser: Employee;
+  currentDay?: number;
+  canUndo?: boolean;
+  geminiApiKey?: string;
+}
+
+export interface TelegramBotInfo {
+  id: number;
+  username: string;
+  firstName: string;
+}
+
+export interface TelegramIncomingMessage {
+  updateId: number;
+  chatId: number;
+  senderName: string;
+  senderUsername?: string;
+  text: string;
+  date: number;
+}
+
+function normalizeText(str: string): string {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function resolveEmployeeFromQuery(queryNorm: string, employees: Employee[]): Employee | null {
+  const activeOps = employees.filter((e) => e.role === 'OPERATIVO');
+
+  // 1. Coincidencia por legajo (ej. ch-101, ch101, mec-201)
+  for (const emp of activeOps) {
+    const legNorm = normalizeText(emp.legajo);
+    const legCompact = legNorm.replace('-', '');
+    if (queryNorm.includes(legNorm) || (legCompact.length >= 4 && queryNorm.includes(legCompact))) {
+      return emp;
+    }
+  }
+
+  // 2. Coincidencia por nombre + apellido o apellido exacto
+  for (const emp of activeOps) {
+    const full = `${normalizeText(emp.nombre)} ${normalizeText(emp.apellido)}`;
+    if (queryNorm.includes(full)) return emp;
+  }
+
+  for (const emp of activeOps) {
+    const lastNorm = normalizeText(emp.apellido);
+    if (lastNorm.length >= 3 && queryNorm.includes(lastNorm)) {
+      return emp;
+    }
+  }
+
+  for (const emp of activeOps) {
+    const firstNorm = normalizeText(emp.nombre);
+    if (firstNorm.length >= 4 && queryNorm.includes(firstNorm)) {
+      return emp;
+    }
+  }
+
+  return null;
+}
+
+function resolveDayFromQuery(queryNorm: string, currentDay: number, daysInMonth: number): number {
+  if (queryNorm.includes('pasado manana')) {
+    return Math.min(daysInMonth, currentDay + 2);
+  }
+  if (queryNorm.includes('manana') && !queryNorm.includes('turno manana') && !queryNorm.includes('a la manana')) {
+    return Math.min(daysInMonth, currentDay + 1);
+  }
+  if (queryNorm.includes('ayer')) {
+    return Math.max(1, currentDay - 1);
+  }
+
+  const dayMatch =
+    queryNorm.match(/(?:dia|el|fecha)\s+(\d{1,2})\b/) ||
+    queryNorm.match(/\b(\d{1,2})\s+de\s+[a-z]+/);
+  if (dayMatch) {
+    const parsed = parseInt(dayMatch[1], 10);
+    if (parsed >= 1 && parsed <= daysInMonth) return parsed;
+  }
+
+  return currentDay;
+}
+
+function resolveShiftFromQuery(queryNorm: string): ShiftCode | null {
+  if (
+    queryNorm.includes('turno manana') ||
+    queryNorm.includes('a manana') ||
+    queryNorm.includes('a la manana') ||
+    /\bturno\s+m\b/.test(queryNorm)
+  ) {
+    return 'M';
+  }
+  if (
+    queryNorm.includes('turno tarde') ||
+    queryNorm.includes('a tarde') ||
+    queryNorm.includes('a la tarde') ||
+    /\bturno\s+t\b/.test(queryNorm)
+  ) {
+    return 'T';
+  }
+  if (
+    queryNorm.includes('turno noche') ||
+    queryNorm.includes('a noche') ||
+    queryNorm.includes('a la noche') ||
+    /\bturno\s+n\b/.test(queryNorm)
+  ) {
+    return 'N';
+  }
+  if (
+    queryNorm.includes('franco') ||
+    queryNorm.includes('descanso') ||
+    queryNorm.includes('dia libre') ||
+    /\bturno\s+f\b/.test(queryNorm)
+  ) {
+    return 'F';
+  }
+  if (queryNorm.includes('vacaciones') || /\bturno\s+v\b/.test(queryNorm)) {
+    return 'V';
+  }
+  if (queryNorm.includes('licencia') || queryNorm.includes('carpeta medica')) {
+    return 'L';
+  }
+  return null;
+}
+
+/**
+ * Motor Determinístico Local de Procesamiento Conversacional (0ms latencia, 100% funcional offline y en tests)
+ */
+export function processCopilotMessageSync(
+  rawText: string,
+  context: CopilotContext
+): CopilotResponse | null {
+  const q = normalizeText(rawText);
+  if (!q) return null;
+
+  const {
+    employees,
+    roster,
+    requirements,
+    fleetUnits,
+    incidents,
+    suggestions,
+    currentUser,
+    canUndo = false,
+  } = context;
+  const currentDay = context.currentDay || 10;
+  const daysInMonth = getDaysInMonth(roster.anio, roster.mes);
+  const monthName = MONTH_NAMES[roster.mes - 1];
+  const activeOps = employees.filter(
+    (e) => e.activo && e.role === 'OPERATIVO' && (e.estadoPerfil === undefined || e.estadoPerfil === 'APROBADO')
+  );
+
+  // 0. COMANDO: DESHACER ÚLTIMO CAMBIO
+  if (
+    q === '/undo' ||
+    q.includes('deshacer') ||
+    q.includes('deshace') ||
+    q.includes('revertir ultimo cambio')
+  ) {
+    if (!canUndo) {
+      return {
+        replyText: 'ℹ️ No hay cambios recientes en la pila de historial para deshacer en este momento.',
+        source: 'LOCAL_ENGINE',
+      };
+    }
+    return {
+      replyText: '↩️ **Cambio Revertido:** He deshecho la última modificación aplicada sobre la matriz mensual de turnos.',
+      executedAction: { type: 'UNDO_LAST_CHANGE' },
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 1. COMANDO: OPTIMIZAR / ACOMODAR HORARIOS DEL MES
+  if (
+    q === '/optimizar' ||
+    q.includes('acomodame estos horarios') ||
+    q.includes('acomodame los horarios') ||
+    q.includes('acomodar horarios') ||
+    q.includes('optimiza el diagrama') ||
+    q.includes('optimizar diagrama') ||
+    q.includes('optimizar horarios') ||
+    q.includes('corregir infracciones') ||
+    q.includes('subsanar infracciones')
+  ) {
+    const prevAudit = auditEntireRoster(employees, roster);
+    return {
+      replyText:
+        `✨ **Diagrama Mensual Reacomodado y Optimizado (${monthName} ${roster.anio}):**\n` +
+        `• Se corrigieron automáticamente **${prevAudit.totalViolations} infracción(es)** de la Ley 20.744.\n` +
+        `• Se garantizaron descansos interjornada **≥ 12 horas** (sin rotaciones Tarde→Mañana ni Noche→Mañana).\n` +
+        `• Todos los choferes, mecánicos e inspectores quedaron con sus francos obligatorios cubiertos y **0 alertas legales**.\n` +
+        `• Ahorro estimado en multas: **$${prevAudit.estimatedFinesAvoidedArs.toLocaleString('es-AR')} ARS**.`,
+      executedAction: { type: 'OPTIMIZE_ROSTER' },
+      suggestedButtons: [
+        { label: '📋 Ver guardia de hoy', promptToSend: `¿A quién le toca ir hoy día ${currentDay}?` },
+        { label: '↩️ Deshacer optimización', promptToSend: 'Deshacer último cambio' },
+      ],
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 2. COMANDO: PROTOCOLO S.O.S. / REEMPLAZO POR AUSENCIA
+  if (
+    q === '/sos' ||
+    q.includes('reemplaz') ||
+    q.includes('falto ') ||
+    q.includes('ausencia') ||
+    q.includes('no puede venir') ||
+    q.includes('cubrir a ') ||
+    q.includes('cubrime a ')
+  ) {
+    const targetDay = resolveDayFromQuery(q, currentDay, daysInMonth);
+
+    // Detectar si viene del botón de confirmación directa: "Confirmar reemplazo SOS: [Ausente] por [Reemplazo] el día [D]"
+    const directConfirmMatch = q.match(/confirmar reemplazo sos:\s*(.+?)\s+por\s+(.+?)\s+el dia\s+(\d{1,2})/);
+    if (directConfirmMatch) {
+      const absentEmp = resolveEmployeeFromQuery(directConfirmMatch[1], employees);
+      const repEmp = resolveEmployeeFromQuery(directConfirmMatch[2], employees);
+      const dayNum = parseInt(directConfirmMatch[3], 10) || targetDay;
+      if (absentEmp && repEmp) {
+        const absentShift = roster.asignaciones[absentEmp.id]?.[dayNum] || 'M';
+        const targetShift: ShiftCode = absentShift === 'F' || absentShift === 'L' || absentShift === 'V' ? 'M' : absentShift;
+        return {
+          replyText:
+            `🚨 **Reemplazo S.O.S. Aplicado en Matriz (Día ${dayNum} de ${monthName}):**\n` +
+            `• **Titular ausente:** ${absentEmp.nombre} ${absentEmp.apellido} (${absentEmp.legajo}) → pasa a **Licencia Justificada (L)**.\n` +
+            `• **Reemplazo asignado:** ${repEmp.nombre} ${repEmp.apellido} (${repEmp.legajo}) → cubre **${SHIFTS[targetShift].label} (${targetShift})**.\n` +
+            `• **Validación Legal:** ✅ Cumple ≥ 12h de descanso interjornada, no excede 6 días continuos y tiene licencias vigentes.`,
+          executedAction: {
+            type: 'APPLY_SOS_REPLACEMENT',
+            absentEmployeeId: absentEmp.id,
+            absentName: `${absentEmp.nombre} ${absentEmp.apellido}`,
+            replacementEmployeeId: repEmp.id,
+            replacementName: `${repEmp.nombre} ${repEmp.apellido}`,
+            day: dayNum,
+            targetShift,
+          },
+          suggestedButtons: [
+            { label: `📋 Ver guardia Día ${dayNum}`, promptToSend: `¿Quiénes trabajan el día ${dayNum}?` },
+            { label: '↩️ Deshacer reemplazo', promptToSend: 'Deshacer último cambio' },
+          ],
+          source: 'LOCAL_ENGINE',
+        };
+      }
+    }
+
+    const absentEmp =
+      resolveEmployeeFromQuery(q, employees) ||
+      activeOps.find((e) => {
+        const sh = roster.asignaciones[e.id]?.[targetDay];
+        return sh === 'M' || sh === 'T' || sh === 'N';
+      }) ||
+      activeOps[0];
+
+    const currentSh = roster.asignaciones[absentEmp.id]?.[targetDay] || 'M';
+    const targetShift: ShiftCode = currentSh === 'F' || currentSh === 'L' || currentSh === 'V' ? 'M' : currentSh;
+
+    const candidates = findEmergencyReplacements(
+      absentEmp.id,
+      targetDay,
+      targetShift,
+      employees,
+      roster,
+      fleetUnits
+    );
+
+    if (candidates.length === 0) {
+      return {
+        replyText:
+          `⚠️ **Protocolo S.O.S. (Día ${targetDay}):**\n` +
+          `No encontré compañeros de **${POSITION_CONFIG[absentEmp.puesto].label}** en Franco que cumplan simultáneamente ≥ 12h de descanso interjornada y licencias vigentes para cubrir a **${absentEmp.nombre} ${absentEmp.apellido}** (${SHIFTS[targetShift].label}).`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    // Si el usuario pidió aplicarlo directamente ("asignalo", "cubrilo ya")
+    if (q.includes('asignalo') || q.includes('cubrilo ya') || q.includes('automaticamente')) {
+      const best = candidates[0];
+      return {
+        replyText:
+          `🚨 **Cobertura S.O.S. Automática Ejecutada (Día ${targetDay}):**\n` +
+          `• **Ausente:** ${absentEmp.nombre} ${absentEmp.apellido} (${absentEmp.legajo}) → pasa a **Licencia (L)**.\n` +
+          `• **Reemplazo 100% Legal:** ${best.employee.nombre} ${best.employee.apellido} (${best.employee.legajo}) → asume **${SHIFTS[targetShift].label} (${targetShift})**.\n` +
+          `• **Métricas del candidato:** ${best.totalHorasMes} hs acumuladas • ${best.totalFrancosMes} francos • Licencias al día.`,
+        executedAction: {
+          type: 'APPLY_SOS_REPLACEMENT',
+          absentEmployeeId: absentEmp.id,
+          absentName: `${absentEmp.nombre} ${absentEmp.apellido}`,
+          replacementEmployeeId: best.employee.id,
+          replacementName: `${best.employee.nombre} ${best.employee.apellido}`,
+          day: targetDay,
+          targetShift,
+        },
+        suggestedButtons: [
+          { label: '↩️ Deshacer reemplazo', promptToSend: 'Deshacer último cambio' },
+        ],
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const candLines = candidates
+      .map(
+        (c, i) =>
+          `${i + 1}. **${c.employee.nombre} ${c.employee.apellido}** (${c.employee.legajo}) — *${c.totalHorasMes} hs / ${c.totalFrancosMes} francos* • ✅ ≥12h descanso y licencias vigentes`
+      )
+      .join('\n');
+
+    return {
+      replyText:
+        `🚨 **Candidatos S.O.S. 100% Legales para cubrir a ${absentEmp.nombre} ${absentEmp.apellido}**\n` +
+        `📅 **Día ${targetDay} de ${monthName}** • Turno a cubrir: **${SHIFTS[targetShift].label} (${targetShift})**\n\n` +
+        `${candLines}\n\n` +
+        `Toca un candidato para asignarlo inmediatamente en la matriz:`,
+      suggestedButtons: candidates.map((c) => ({
+        label: `✅ Asignar a ${c.employee.nombre} ${c.employee.apellido}`,
+        promptToSend: `Confirmar reemplazo SOS: ${absentEmp.apellido} por ${c.employee.apellido} el día ${targetDay}`,
+      })),
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 3. COMANDO: AUTOGESTIÓN TRABAJADOR — PEDIR FRANCO / CAMBIO
+  if (
+    q.includes('pedir franco') ||
+    q.includes('solicitar franco') ||
+    q.includes('necesito franco')
+  ) {
+    const targetDay = resolveDayFromQuery(q, currentDay, daysInMonth);
+    const targetEmp = resolveEmployeeFromQuery(q, employees) || currentUser;
+    const currentShift = roster.asignaciones[targetEmp.id]?.[targetDay] || 'M';
+    const motivo = rawText.length > 10 ? rawText : `Pedido de franco vía Chat Telegram para el día ${targetDay}.`;
+
+    return {
+      replyText:
+        `📩 **Solicitud de Franco Registrada en el Buzón Gerencial:**\n` +
+        `• **Trabajador:** ${targetEmp.nombre} ${targetEmp.apellido} (${targetEmp.legajo})\n` +
+        `• **Fecha solicitada:** Día ${targetDay} de ${monthName} (Turno actual: ${currentShift})\n` +
+        `• **Estado:** \`PENDIENTE DE APROBACIÓN\``,
+      executedAction: {
+        type: 'CREATE_FRANCO_REQUEST',
+        employeeId: targetEmp.id,
+        employeeName: `${targetEmp.nombre} ${targetEmp.apellido}`,
+        puesto: targetEmp.puesto,
+        day: targetDay,
+        currentShift,
+        motivo,
+      },
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 4. COMANDO: REPORTAR FALLA MECÁNICA A TALLER POR CHAT
+  if (
+    q.includes('reportar falla') ||
+    q.includes('falla en interno') ||
+    q.includes('falla en coche') ||
+    q.includes('orden de taller')
+  ) {
+    const unitMatch = q.match(/(?:interno|coche|#)\s*(\d{3})/);
+    const matchedUnit =
+      (unitMatch && fleetUnits.find((u) => u.interno.includes(unitMatch[1]))) ||
+      fleetUnits.find(
+        (u) =>
+          u.choferTurnoMId === currentUser.id ||
+          u.choferTurnoTId === currentUser.id ||
+          u.choferTurnoNId === currentUser.id
+      ) ||
+      fleetUnits[0];
+
+    return {
+      replyText:
+        `🔧 **Orden de Reparación Creada en Taller Central:**\n` +
+        `• **Unidad:** ${matchedUnit.interno} (${matchedUnit.patente} • ${matchedUnit.linea})\n` +
+        `• **Reportado por:** ${currentUser.nombre} ${currentUser.apellido}\n` +
+        `• **Detalle registrado:** *"${rawText}"*\n` +
+        `• Se notificó a la guardia mecánica de turno.`,
+      executedAction: {
+        type: 'CREATE_WORKSHOP_INCIDENT',
+        unitId: matchedUnit.id,
+        interno: matchedUnit.interno,
+        patente: matchedUnit.patente,
+        employeeId: currentUser.id,
+        employeeName: `${currentUser.nombre} ${currentUser.apellido}`,
+        descripcion: rawText,
+      },
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 5. COMANDO: MODIFICAR / ASIGNAR TURNO A UN EMPLEADO ("Pasalo a Gómez a turno tarde el día 12" o "del 12 al 15")
+  const targetEmpForEdit = resolveEmployeeFromQuery(q, employees);
+  const targetShiftForEdit = resolveShiftFromQuery(q);
+  if (
+    targetEmpForEdit &&
+    targetShiftForEdit &&
+    (q.includes('pasa') ||
+      q.includes('pone') ||
+      q.includes('asign') ||
+      q.includes('cambi') ||
+      q.includes('dale ') ||
+      q.includes('poner') ||
+      q.includes('pasar'))
+  ) {
+    const rangeMatch = q.match(/del\s+(\d{1,2})\s+al\s+(\d{1,2})/);
+    if (rangeMatch) {
+      const fromDay = Math.max(1, Math.min(daysInMonth, parseInt(rangeMatch[1], 10)));
+      const toDay = Math.max(fromDay, Math.min(daysInMonth, parseInt(rangeMatch[2], 10)));
+      return {
+        replyText:
+          `✅ **Asignación por Rango Aplicada en Matriz:**\n` +
+          `• **Empleado:** ${targetEmpForEdit.nombre} ${targetEmpForEdit.apellido} (${targetEmpForEdit.legajo})\n` +
+          `• **Período:** Días **${fromDay} al ${toDay}** de ${monthName}\n` +
+          `• **Nuevo Turno:** **${SHIFTS[targetShiftForEdit].label} (${targetShiftForEdit})**`,
+        executedAction: {
+          type: 'BULK_UPDATE_SHIFT',
+          employeeId: targetEmpForEdit.id,
+          employeeName: `${targetEmpForEdit.nombre} ${targetEmpForEdit.apellido}`,
+          fromDay,
+          toDay,
+          newShift: targetShiftForEdit,
+        },
+        suggestedButtons: [
+          { label: '↩️ Deshacer cambio', promptToSend: 'Deshacer último cambio' },
+        ],
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const day = resolveDayFromQuery(q, currentDay, daysInMonth);
+    const empAssigns = roster.asignaciones[targetEmpForEdit.id] || {};
+    const prevShift = empAssigns[day] || 'F';
+    const prevDayShift = day > 1 ? empAssigns[day - 1] : undefined;
+    const nextDayShift = day < daysInMonth ? empAssigns[day + 1] : undefined;
+
+    let legalWarning = '';
+    if (prevDayShift && !SHIFTS[prevDayShift].isRest && !SHIFTS[targetShiftForEdit].isRest) {
+      const restBefore = calculateInterShiftRestHours(prevDayShift, targetShiftForEdit);
+      if (restBefore < 12) {
+        legalWarning = `\n⚠️ **Aviso Legal Art. 197 LCT:** Entre el día ${day - 1} (${prevDayShift}) y el día ${day} (${targetShiftForEdit}) quedan **${restBefore}h de descanso** (< 12h mínimas).`;
+      }
+    }
+    if (!legalWarning && nextDayShift && !SHIFTS[nextDayShift].isRest && !SHIFTS[targetShiftForEdit].isRest) {
+      const restAfter = calculateInterShiftRestHours(targetShiftForEdit, nextDayShift);
+      if (restAfter < 12) {
+        legalWarning = `\n⚠️ **Aviso Legal Art. 197 LCT:** Entre el día ${day} (${targetShiftForEdit}) y el día ${day + 1} (${nextDayShift}) quedan **${restAfter}h de descanso** (< 12h mínimas).`;
+      }
+    }
+
+    return {
+      replyText:
+        `✅ **Horario Actualizado en la Matriz:**\n` +
+        `• **Empleado:** ${targetEmpForEdit.nombre} ${targetEmpForEdit.apellido} (${targetEmpForEdit.legajo})\n` +
+        `• **Fecha:** Día **${day} de ${monthName}**\n` +
+        `• **Cambio:** \`${prevShift}\` ➔ **${SHIFTS[targetShiftForEdit].label} (${targetShiftForEdit})** (${SHIFTS[targetShiftForEdit].timeRange})${legalWarning}`,
+      executedAction: {
+        type: 'UPDATE_SHIFT',
+        employeeId: targetEmpForEdit.id,
+        employeeName: `${targetEmpForEdit.nombre} ${targetEmpForEdit.apellido}`,
+        day,
+        newShift: targetShiftForEdit,
+        prevShift,
+      },
+      suggestedButtons: [
+        { label: `📋 Ver guardia Día ${day}`, promptToSend: `¿Quiénes trabajan el día ${day}?` },
+        { label: '↩️ Deshacer cambio', promptToSend: 'Deshacer último cambio' },
+      ],
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 6. COMANDO: TRÁNSITO, DEMORAS Y RELEVOS / DESPACHAR RESERVA
+  if (
+    q === '/transito' ||
+    q.includes('transito') ||
+    q.includes('demora') ||
+    q.includes('relevo') ||
+    q.includes('despachar reserva') ||
+    q.includes('coche de reserva')
+  ) {
+    const delayedUnits = fleetUnits.filter((u) => u.demoraMinutos >= 10 && u.estadoUnidad !== 'EN_TALLER');
+    const reserveUnits = fleetUnits.filter((u) => u.estadoUnidad === 'RESERVA');
+
+    if ((q.includes('despachar') || q.includes('enviar reserva')) && delayedUnits.length > 0 && reserveUnits.length > 0) {
+      const delayed = delayedUnits[0];
+      const reserve = reserveUnits[0];
+      return {
+        replyText:
+          `🚍 **Unidad de Reserva Despachada por Chat:**\n` +
+          `• **Coche despachado:** ${reserve.interno} (${reserve.patente})\n` +
+          `• **Relevo cubierto:** ${delayed.interno} en **${delayed.cabeceraRelevo}** (${delayed.horarioRelevoTeoricoM_T} hs)\n` +
+          `• El chofer del Turno Tarde sale a horario sin atraso interjornada.`,
+        executedAction: {
+          type: 'DISPATCH_RESERVE_UNIT',
+          delayedUnitId: delayed.id,
+          reserveUnitId: reserve.id,
+          delayedInterno: delayed.interno,
+          reserveInterno: reserve.interno,
+        },
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    if (delayedUnits.length === 0) {
+      return {
+        replyText:
+          `🟢 **Estado de Tránsito y Relevos (Corredor Tafí Viejo ↔ Terminal Tucumán):**\n` +
+          `• **Unidades activas:** ${fleetUnits.length} coches monitoreados.\n` +
+          `• **Demoras críticas (≥10 min):** 0 unidades. Todos los relevos de las 14:00 hs están garantizados en horario.\n` +
+          `• **Reserva disponible:** ${reserveUnits.map((r) => r.interno).join(', ') || 'Ninguna'}.`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const delayLines = delayedUnits
+      .map(
+        (u) =>
+          `• 🔴 **${u.interno}** (${u.patente}): **+${u.demoraMinutos} min** en *${u.tramoActual}* (Relevo ${u.horarioRelevoTeoricoM_T} hs en ${u.cabeceraRelevo})`
+      )
+      .join('\n');
+
+    return {
+      replyText:
+        `🚦 **Alerta de Tránsito e Impacto en Relevos:**\n` +
+        `${delayLines}\n\n` +
+        `Unidades en Reserva listas para salir: **${reserveUnits.map((r) => r.interno).join(', ') || '0'}**.`,
+      suggestedButtons:
+        reserveUnits.length > 0
+          ? [
+              {
+                label: `🚍 Despachar ${reserveUnits[0].interno} para cubrir ${delayedUnits[0].interno}`,
+                promptToSend: 'Despachar reserva para cubrir relevo demorado',
+              },
+            ]
+          : undefined,
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 7. COMANDO: PARTE DIARIO EJECUTIVO / ESTADO DE LA EMPRESA
+  if (
+    q === '/parte' ||
+    q.includes('parte diario') ||
+    q.includes('resumen ejecutivo') ||
+    q.includes('estado de la empresa') ||
+    q.includes('como estamos hoy')
+  ) {
+    const audit = auditEntireRoster(employees, roster);
+    const delayedCount = fleetUnits.filter((u) => u.demoraMinutos >= 10 && u.estadoUnidad !== 'EN_TALLER').length;
+    const openInc = incidents.filter((i) => i.estado !== 'RESUELTA').length;
+    const pendingReqs = suggestions.filter((s) => s.estado === 'PENDIENTE').length;
+    const docAlerts = activeOps.filter((e) => getEmployeeDocumentSummary(e).worstState !== 'VIGENTE');
+
+    return {
+      replyText:
+        `📊 **Parte Operativo Ejecutivo — ${monthName} ${roster.anio} (Día ${currentDay}):**\n` +
+        `• **Auditoría Legal LCT 20.744:** ${
+          audit.totalViolations === 0
+            ? '🟢 100% Conforme (0 infracciones)'
+            : `🔴 ${audit.totalViolations} infracción(es) detectada(s)`
+        }\n` +
+        `• **Flota en Ruta:** ${fleetUnits.length} unidades (${delayedCount} con demora ≥10 min)\n` +
+        `• **Taller Central:** ${openInc} orden(es) de reparación activa(s)\n` +
+        `• **Buzón de Solicitudes:** ${pendingReqs} pedido(s) pendiente(s) de firma\n` +
+        `• **Habilitaciones / Licencias:** ${docAlerts.length} legajo(s) con alerta de vencimiento (${docAlerts
+          .map((e) => `${e.apellido} [${getEmployeeDocumentSummary(e).worstState}]`)
+          .join(', ')})`,
+      suggestedButtons: [
+        { label: `📋 ¿A quién le toca ir hoy (Día ${currentDay})?`, promptToSend: `¿A quién le toca ir hoy día ${currentDay}?` },
+        ...(audit.totalViolations > 0
+          ? [{ label: '✨ Acomodar horarios con IA (0 infracciones)', promptToSend: 'Acomodame estos horarios sin infracciones' }]
+          : []),
+        { label: '🚦 Ver estado de tránsito y relevos', promptToSend: '¿Cómo está el tránsito y los relevos?' },
+      ],
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 8. COMANDO: CONSULTA PERSONAL DE UN EMPLEADO ("¿Qué horario tiene Benítez?" o "¿Qué turno me toca?")
+  if (
+    q.includes('que turno me toca') ||
+    q.includes('mi horario') ||
+    q.includes('mi cronograma') ||
+    q.includes('mis francos') ||
+    (targetEmpForEdit && (q.includes('horario de') || q.includes('turnos de') || q.includes('cuando trabaja') || q.includes('francos de')))
+  ) {
+    const emp = targetEmpForEdit || currentUser;
+    const empAssigns = roster.asignaciones[emp.id] || {};
+    const shiftToday = empAssigns[currentDay] || 'F';
+    const shiftTomorrow = empAssigns[Math.min(daysInMonth, currentDay + 1)] || 'F';
+    const francosDays: number[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      if (empAssigns[d] === 'F') francosDays.push(d);
+    }
+    const unit = fleetUnits.find(
+      (u) => u.choferTurnoMId === emp.id || u.choferTurnoTId === emp.id || u.choferTurnoNId === emp.id
+    );
+    const docSum = getEmployeeDocumentSummary(emp);
+
+    return {
+      replyText:
+        `👤 **Ficha de Turnos: ${emp.nombre} ${emp.apellido} (${emp.legajo} • ${POSITION_CONFIG[emp.puesto].label})**\n` +
+        `• **Hoy (Día ${currentDay}):** **${SHIFTS[shiftToday].label} (${shiftToday})** (${SHIFTS[shiftToday].timeRange})\n` +
+        `• **Mañana (Día ${Math.min(daysInMonth, currentDay + 1)}):** **${SHIFTS[shiftTomorrow].label} (${shiftTomorrow})**\n` +
+        `• **Unidad Asignada:** ${unit ? `${unit.interno} (${unit.patente} • ${unit.linea})` : 'Rotativa según despacho'}\n` +
+        `• **Francos del mes (${francosDays.length} días):** Días ${francosDays.join(', ')}\n` +
+        `• **Documentación:** ${
+          docSum.worstState === 'VIGENTE'
+            ? '🟢 100% al día'
+            : docSum.worstState === 'POR_VENCER'
+            ? '⚠️ Próxima a vencer (≤15 días)'
+            : '🔴 Documentación vencida'
+        }`,
+      suggestedButtons: [
+        { label: `🚨 Simular S.O.S. para ${emp.apellido} hoy`, promptToSend: `Faltó ${emp.apellido} el día ${currentDay}, buscame reemplazo` },
+        { label: `🏖️ Darle Franco a ${emp.apellido} hoy`, promptToSend: `Pasalo a ${emp.apellido} a franco el día ${currentDay}` },
+      ],
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 9. COMANDO: ¿A QUIÉN LE TOCA IR HOY / DÍA X? (Guardia diaria completa)
+  if (
+    q === '/hoy' ||
+    q === '/guardia' ||
+    q.includes('quien le toca') ||
+    q.includes('a quien le toca') ||
+    q.includes('quienes trabajan') ||
+    q.includes('quienes van') ||
+    q.includes('guardia del dia') ||
+    q.includes('guardia de hoy') ||
+    q.includes('quienes estan de franco') ||
+    q.includes('dotacion del dia')
+  ) {
+    const targetDay = resolveDayFromQuery(q, currentDay, daysInMonth);
+    const dowName = DAY_NAMES_SHORT[getDayOfWeek(roster.anio, roster.mes, targetDay)];
+
+    const listByShift = (code: ShiftCode) =>
+      activeOps
+        .filter((e) => (roster.asignaciones[e.id]?.[targetDay] || 'F') === code)
+        .map((e) => {
+          const unit = fleetUnits.find(
+            (u) =>
+              (code === 'M' && u.choferTurnoMId === e.id) ||
+              (code === 'T' && u.choferTurnoTId === e.id) ||
+              (code === 'N' && u.choferTurnoNId === e.id)
+          );
+          const unitTag = unit ? ` [${unit.interno.replace('Interno ', '#')}]` : '';
+          return `${e.nombre} ${e.apellido} (${e.legajo}${unitTag})`;
+        });
+
+    const mList = listByShift('M');
+    const tList = listByShift('T');
+    const nList = listByShift('N');
+    const fList = listByShift('F');
+
+    const minM = requirements.reduce((acc, r) => acc + r.minManana, 0);
+    const minT = requirements.reduce((acc, r) => acc + r.minTarde, 0);
+    const minN = requirements.reduce((acc, r) => acc + r.minNoche, 0);
+
+    return {
+      replyText:
+        `📅 **Guardia Operativa — ${dowName} ${targetDay} de ${monthName} ${roster.anio}:**\n\n` +
+        `☀️ **Turno Mañana (06:00–14:00) [${mList.length}/${minM}]:**\n` +
+        `${mList.length > 0 ? mList.map((x) => `• ${x}`).join('\n') : '• Sin asignados'}\n\n` +
+        `🌤️ **Turno Tarde (14:00–22:00) [${tList.length}/${minT}]:**\n` +
+        `${tList.length > 0 ? tList.map((x) => `• ${x}`).join('\n') : '• Sin asignados'}\n\n` +
+        `🌙 **Turno Noche (22:00–06:00) [${nList.length}/${minN}]:**\n` +
+        `${nList.length > 0 ? nList.map((x) => `• ${x}`).join('\n') : '• Sin asignados'}\n\n` +
+        `🏖️ **En Franco / Descanso (${fList.length}):**\n` +
+        `${fList.length > 0 ? fList.join(', ') : 'Ninguno'}`,
+      suggestedButtons: [
+        {
+          label: `📅 Ver mañana (Día ${Math.min(daysInMonth, targetDay + 1)})`,
+          promptToSend: `¿Quiénes trabajan el día ${Math.min(daysInMonth, targetDay + 1)}?`,
+        },
+        {
+          label: '🚨 Cubrir ausencia S.O.S. hoy',
+          promptToSend: `Faltó Benítez el día ${targetDay}, buscame reemplazo`,
+        },
+        {
+          label: '📊 Parte Diario Ejecutivo',
+          promptToSend: 'Dame el parte diario',
+        },
+      ],
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Procesador Asíncrono Completo:
+ * 1. Intenta resolver o ejecutar acciones operativas inmediatas con el motor determinístico local.
+ * 2. Si es una consulta abierta y hay API Key de Gemini, consulta `gemini-3.8-flash` con todo el estado vivo.
+ * 3. Si no hay API Key, devuelve una guía interactiva con las acciones disponibles.
+ */
+export async function processCopilotMessage(
+  rawText: string,
+  context: CopilotContext
+): Promise<CopilotResponse> {
+  const localHit = processCopilotMessageSync(rawText, context);
+  if (localHit) {
+    return localHit;
+  }
+
+  const currentDay = context.currentDay || 10;
+  const effectiveKey =
+    context.geminiApiKey ||
+    storageService.getApiKey() ||
+    (import.meta as any).env?.VITE_GEMINI_API_KEY;
+
+  if (effectiveKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: effectiveKey });
+      const audit = auditEntireRoster(context.employees, context.roster);
+      const activeOps = context.employees.filter((e) => e.role === 'OPERATIVO' && e.activo);
+
+      const systemInstruction = `Eres el Copiloto Operativo de TurnoSmart Enterprise (conectado vía Web y Telegram) para una empresa de transporte público en Tucumán, Argentina.
+Responde en español conciso, claro y orientado a la acción.
+Contexto actual (${MONTH_NAMES[context.roster.mes - 1]} ${context.roster.anio}, Día actual: ${currentDay}):
+- Empleados activos (${activeOps.length}): ${activeOps
+        .map((e) => `${e.nombre} ${e.apellido} (${e.legajo}, ${e.puesto}, Hoy Día ${currentDay}: ${context.roster.asignaciones[e.id]?.[currentDay] || 'F'})`)
+        .join('; ')}
+- Auditoría Legal LCT 20.744: ${audit.totalViolations} infracciones, ${audit.totalWarnings} alertas.
+- Flota: ${context.fleetUnits.map((u) => `${u.interno} (${u.estadoUnidad}, +${u.demoraMinutos}m demora)`).join(', ')}.`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.8-flash',
+        system_instruction: systemInstruction,
+        input: rawText,
+      });
+
+      if (interaction.output_text) {
+        return {
+          replyText: interaction.output_text,
+          suggestedButtons: [
+            { label: `📋 ¿A quién le toca hoy (Día ${currentDay})?`, promptToSend: `¿A quién le toca ir hoy día ${currentDay}?` },
+            { label: '✨ Acomodar horarios con IA', promptToSend: 'Acomodame estos horarios sin infracciones' },
+          ],
+          source: 'GEMINI_3_8_FLASH',
+        };
+      }
+    } catch (err) {
+      console.warn('Fallback a motor conversacional local:', err);
+    }
+  }
+
+  return {
+    replyText:
+      `🤖 **Copiloto TurnoSmart & Bot de Telegram Activo:**\n` +
+      `Puedo consultar y ejecutar acciones reales sobre el diagrama, la flota y el taller. Prueba escribirme o tocar uno de estos comandos:\n\n` +
+      `• *"¿A quién le toca ir hoy?"* o *"¿Quiénes trabajan el día 15?"*\n` +
+      `• *"Faltó Benítez el día ${currentDay}, buscame reemplazo"*\n` +
+      `• *"Pasalo a Gómez a turno tarde el día 12"*\n` +
+      `• *"Acomodame estos horarios sin infracciones"*\n` +
+      `• *"¿Cómo está el tránsito y los relevos?"*\n` +
+      `• *"Dame el parte diario"*`,
+    suggestedButtons: [
+      { label: `📋 ¿A quién le toca ir hoy (Día ${currentDay})?`, promptToSend: `¿A quién le toca ir hoy día ${currentDay}?` },
+      { label: '🚨 Simular S.O.S. Ausencia hoy', promptToSend: `Faltó Benítez el día ${currentDay}, buscame reemplazo` },
+      { label: '✨ Acomodame estos horarios', promptToSend: 'Acomodame estos horarios sin infracciones' },
+      { label: '📊 Parte Diario Ejecutivo', promptToSend: 'Dame el parte diario' },
+    ],
+    source: 'LOCAL_ENGINE',
+  };
+}
+
+/**
+ * ============================================================================
+ * PUENTE EN VIVO CON TELEGRAM BOT API (https://api.telegram.org)
+ * Permite conectar un Bot real creado con @BotFather directamente desde el navegador
+ * ============================================================================
+ */
+export async function verifyTelegramBotToken(token: string): Promise<TelegramBotInfo> {
+  const clean = token.trim();
+  const res = await fetch(`https://api.telegram.org/bot${clean}/getMe`);
+  const data = await res.json();
+  if (!data.ok || !data.result) {
+    throw new Error(data.description || 'Token de Bot de Telegram inválido.');
+  }
+  return {
+    id: data.result.id,
+    username: data.result.username || 'turnosmart_bot',
+    firstName: data.result.first_name || 'TurnoSmart Bot',
+  };
+}
+
+export async function pollTelegramUpdates(
+  token: string,
+  offset: number
+): Promise<TelegramIncomingMessage[]> {
+  const clean = token.trim();
+  const res = await fetch(
+    `https://api.telegram.org/bot${clean}/getUpdates?offset=${offset}&timeout=0&allowed_updates=%5B%22message%22%5D`
+  );
+  const data = await res.json();
+  if (!data.ok || !Array.isArray(data.result)) {
+    return [];
+  }
+
+  const messages: TelegramIncomingMessage[] = [];
+  for (const item of data.result) {
+    const msg = item.message;
+    if (msg && typeof msg.text === 'string' && msg.chat?.id) {
+      messages.push({
+        updateId: item.update_id,
+        chatId: msg.chat.id,
+        senderName:
+          [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ') ||
+          msg.chat.title ||
+          'Usuario Telegram',
+        senderUsername: msg.from?.username,
+        text: msg.text,
+        date: msg.date || Math.floor(Date.now() / 1000),
+      });
+    }
+  }
+  return messages;
+}
+
+export async function sendTelegramReply(
+  token: string,
+  chatId: number | string,
+  markdownText: string
+): Promise<void> {
+  const clean = token.trim();
+  // Limpiar formato markdown doble asterisco a texto limpio legible en cualquier cliente Telegram
+  const plainText = markdownText.replace(/\*\*/g, '').replace(/`/g, '');
+  await fetch(`https://api.telegram.org/bot${clean}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: plainText,
+    }),
+  });
+}

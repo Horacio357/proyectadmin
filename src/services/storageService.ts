@@ -29,6 +29,7 @@ const STORAGE_KEYS = {
   TUTORIAL: 'turnosmart_tutorial_v1',
   FLEET_UNITS: 'turnosmart_fleet_units_v1',
   MECHANICAL_INCIDENTS: 'turnosmart_mech_incidents_v1',
+  TELEGRAM_BOT_TOKEN: 'turnosmart_telegram_token_v1',
 };
 
 export interface TutorialProgress {
@@ -222,6 +223,14 @@ export const storageService = {
 
   saveGoogleMapsApiKey(key: string): void {
     localStorage.setItem(STORAGE_KEYS.GOOGLE_MAPS_KEY, key.trim());
+  },
+
+  getTelegramBotToken(): string {
+    return localStorage.getItem(STORAGE_KEYS.TELEGRAM_BOT_TOKEN) || '';
+  },
+
+  saveTelegramBotToken(token: string): void {
+    localStorage.setItem(STORAGE_KEYS.TELEGRAM_BOT_TOKEN, token.trim());
   },
 
   getCurrentUserId(): string {

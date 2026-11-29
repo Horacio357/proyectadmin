@@ -22,6 +22,7 @@ import {
   Navigation,
   Search,
   Bell,
+  Send,
 } from 'lucide-react';
 import { Employee, RosterAuditSummary, ThemeMode } from '../../types';
 import { MONTH_NAMES, POSITION_CONFIG } from '../../data/constants';
@@ -39,6 +40,8 @@ interface NavbarProps {
   onOpenApiKeyModal: () => void;
   onOpenCommandPalette?: () => void;
   onOpenNotifications?: () => void;
+  onOpenTelegramCopilot?: () => void;
+  isTelegramLive?: boolean;
   totalNotificationsCount?: number;
   onResetData: () => void;
   onExportExcel: () => void;
@@ -68,6 +71,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenApiKeyModal,
   onOpenCommandPalette,
   onOpenNotifications,
+  onOpenTelegramCopilot,
+  isTelegramLive = false,
   totalNotificationsCount = 0,
   onResetData,
   onExportExcel,
@@ -353,6 +358,22 @@ export const Navbar: React.FC<NavbarProps> = ({
               <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold bg-white dark:bg-slate-900 text-slate-500 rounded border border-slate-200 dark:border-slate-700">
                 Ctrl+K
               </kbd>
+            </button>
+          )}
+
+          {/* Botón Copiloto IA & Telegram Bot */}
+          {onOpenTelegramCopilot && (
+            <button
+              type="button"
+              onClick={onOpenTelegramCopilot}
+              className="relative flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-[#0088cc] hover:bg-sky-600 text-white text-xs font-bold shadow-sm shadow-sky-600/20 transition-all duration-150 active:scale-95 flex-shrink-0"
+              title="Abrir Copiloto IA Operativo y Bot de Telegram en Vivo"
+            >
+              <Send className="w-3.5 h-3.5 -rotate-12" />
+              <span className="hidden lg:inline">Chat IA / Telegram</span>
+              {isTelegramLive && (
+                <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+              )}
             </button>
           )}
 

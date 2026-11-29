@@ -10,6 +10,8 @@ import {
 import {
   INITIAL_EMPLOYEES,
   INITIAL_FLEET_UNITS,
+  INITIAL_MECHANICAL_INCIDENTS,
+  INITIAL_SUGGESTIONS,
   generateInitialAssignments,
 } from './src/data/seedData';
 import { generateHeuristicRoster } from './src/services/aiOptimizer';
@@ -18,6 +20,7 @@ import {
   parseImportedRowsFromJson,
   applyBulkImportToState,
 } from './src/services/excelImport';
+import { processCopilotMessageSync } from './src/services/aiCopilotService';
 
 console.log('--- Iniciando Verificación de Reglas y Lógica de Negocio ---');
 
@@ -159,7 +162,35 @@ assert.equal(applied.nextAssignments[newEmp.id][4], 'F', 'Día 4 de CH-999 debe 
 assert.equal(applied.nextAssignments['emp-chof-1'][1], 'T', 'Día 1 de CH-101 debe actualizarse a Turno Tarde (T)');
 console.log('✓ Prueba 8 superada: Importador Masivo Excel/CSV procesa altas, actualizaciones y turnos diarios 1..30.');
 
+// 9. Prueba del Copiloto IA & Bot de Telegram (Consultas de Guardia, Asignaciones, S.O.S. y Optimización)
+const copilotCtx = {
+  employees: INITIAL_EMPLOYEES,
+  roster: optRoster,
+  requirements: DEFAULT_STAFF_REQUIREMENTS,
+  fleetUnits: INITIAL_FLEET_UNITS,
+  incidents: INITIAL_MECHANICAL_INCIDENTS,
+  suggestions: INITIAL_SUGGESTIONS,
+  currentUser: INITIAL_EMPLOYEES[0],
+  currentDay: 10,
+  canUndo: true,
+};
+
+const respToday = processCopilotMessageSync('¿A quién le toca ir hoy?', copilotCtx);
+assert.ok(respToday && respToday.replyText.includes('Turno Mañana'), 'Debe responder la guardia del día con Turno Mañana');
+
+const respAssign = processCopilotMessageSync('Pasalo a Benítez a turno tarde el día 12', copilotCtx);
+assert.ok(respAssign && respAssign.executedAction?.type === 'UPDATE_SHIFT', 'Debe ejecutar acción UPDATE_SHIFT para Benítez');
+assert.equal(respAssign.executedAction.day, 12);
+assert.equal(respAssign.executedAction.newShift, 'T');
+
+const respSos = processCopilotMessageSync('Faltó Benítez el día 10, buscame reemplazo y asignalo', copilotCtx);
+assert.ok(respSos && respSos.executedAction?.type === 'APPLY_SOS_REPLACEMENT', 'Debe ejecutar APPLY_SOS_REPLACEMENT');
+
+const respOpt = processCopilotMessageSync('Acomodame estos horarios sin infracciones', copilotCtx);
+assert.ok(respOpt && respOpt.executedAction?.type === 'OPTIMIZE_ROSTER', 'Debe ejecutar OPTIMIZE_ROSTER');
+console.log('✓ Prueba 9 superada: Copiloto IA & Telegram Bot resuelve guardia diaria, cambios de turno, S.O.S. y optimización.');
+
 console.log('=============================================');
-console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (8/8)! ');
+console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (9/9)! ');
 console.log('=============================================');
 

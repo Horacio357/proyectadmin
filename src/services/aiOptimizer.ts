@@ -280,12 +280,12 @@ Por favor, genera un análisis ejecutivo profesional en markdown explicando:
 3. Recomendaciones operativas para el Gerente de Operaciones.
 Sé conciso, técnico y convincente.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: prompt,
+    const interaction = await ai.interactions.create({
+      model: 'gemini-3.8-flash',
+      input: prompt,
     });
 
-    const aiText = response.text || baseResult.executiveSummary;
+    const aiText = interaction.output_text || baseResult.executiveSummary;
 
     return {
       assignments: baseResult.assignments,
