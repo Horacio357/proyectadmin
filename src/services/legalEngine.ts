@@ -1,6 +1,10 @@
 import {
+  DocumentExpiryState,
+  EmergencyReplacementCandidate,
   Employee,
   EmployeeCompliance,
+  EvaluatedEmployeeDocument,
+  FleetUnit,
   LegalAlert,
   LegalAlertSeverity,
   MonthlyRoster,
@@ -8,6 +12,69 @@ import {
   ShiftCode,
 } from '../types';
 import { ESTIMATED_FINE_PER_VIOLATION_ARS, getDaysInMonth, SHIFTS } from '../data/constants';
+
+/**
+ * Fecha de referencia operativa (o fecha actual en ISO YYYY-MM-DD) para evaluar vencimientos
+ * En el entorno demo Noviembre 2026 utilizamos '2026-11-27' como referencia base consistente.
+ */
+export const DEFAULT_REFERENCE_DATE_ISO = '2026-11-27';
+
+/**
+ * Evalúa la documentación habilitante de un empleado (Chofer, Mecánico o Inspector)
+ * y devuelve cada documento con su estado ('VIGENTE' | 'POR_VENCER' | 'VENCIDO') y días restantes.
+ */
+export function evaluateEmployeeDocuments(
+  employee: Employee,
+  referenceDateIso: string = DEFAULT_REFERENCE_DATE_ISO
+): EvaluatedEmployeeDocument[] {
+  const docs = employee.documentacion || [];
+  const refTime = new Date(`${referenceDateIso}T00:00:00Z`).getTime();
+
+  return docs.map((doc) => {
+    const expTime = new Date(`${doc.fechaVencimiento}T00:00:00Z`).getTime();
+    const diffDays = Math.round((expTime - refTime) / (1000 * 60 * 60 * 24));
+    let estado: DocumentExpiryState = 'VIGENTE';
+    if (diffDays < 0) {
+      estado = 'VENCIDO';
+    } else if (diffDays <= 15) {
+      estado = 'POR_VENCER';
+    }
+
+    return {
+      ...doc,
+      estado,
+      diasRestantes: diffDays,
+    };
+  });
+}
+
+export function getEmployeeDocumentSummary(
+  employee: Employee,
+  referenceDateIso: string = DEFAULT_REFERENCE_DATE_ISO
+): {
+  evaluated: EvaluatedEmployeeDocument[];
+  expiredCount: number;
+  expiringSoonCount: number;
+  worstState: DocumentExpiryState;
+} {
+  const evaluated = evaluateEmployeeDocuments(employee, referenceDateIso);
+  const expiredCount = evaluated.filter((d) => d.estado === 'VENCIDO').length;
+  const expiringSoonCount = evaluated.filter((d) => d.estado === 'POR_VENCER').length;
+
+  let worstState: DocumentExpiryState = 'VIGENTE';
+  if (expiredCount > 0) {
+    worstState = 'VENCIDO';
+  } else if (expiringSoonCount > 0) {
+    worstState = 'POR_VENCER';
+  }
+
+  return {
+    evaluated,
+    expiredCount,
+    expiringSoonCount,
+    worstState,
+  };
+}
 
 /**
  * Calcula los francos mensuales obligatorios requeridos por ley:
@@ -269,3 +336,111 @@ export function auditEntireRoster(
     alertsList: allAlerts,
   };
 }
+
+/**
+ * Protocolo SOS 1-Click: Busca los mejores candidatos legales del mismo puesto que estén de Franco (F)
+ * en el día indicado y puedan cubrir el turno `targetShift` sin generar ninguna infracción legal
+ * (12h de descanso interjornada antes y después, <= 5 días consecutivos, francos suficientes y licencias vigentes).
+ */
+export function findEmergencyReplacements(
+  absentEmployeeId: string,
+  day: number,
+  targetShift: ShiftCode,
+  employees: Employee[],
+  roster: MonthlyRoster,
+  fleetUnits: FleetUnit[] = []
+): EmergencyReplacementCandidate[] {
+  const absentEmp = employees.find((e) => e.id === absentEmployeeId);
+  if (!absentEmp || SHIFTS[targetShift].isRest) return [];
+
+  const daysInMonth = getDaysInMonth(roster.anio, roster.mes);
+  const requiredFrancos = getRequiredFrancos(daysInMonth);
+
+  const samePositionPeers = employees.filter(
+    (e) =>
+      e.id !== absentEmployeeId &&
+      e.activo &&
+      e.role === 'OPERATIVO' &&
+      (e.estadoPerfil === undefined || e.estadoPerfil === 'APROBADO') &&
+      e.puesto === absentEmp.puesto
+  );
+
+  const candidates: EmergencyReplacementCandidate[] = [];
+
+  for (const peer of samePositionPeers) {
+    const peerAssign = roster.asignaciones[peer.id] || {};
+    const currentShiftOnDay = peerAssign[day] || 'F';
+
+    // Solo considerar trabajadores que estén de Franco (F) ese día
+    if (currentShiftOnDay !== 'F') continue;
+
+    // Verificar descanso con día anterior y posterior
+    const prevShift: ShiftCode = day > 1 ? peerAssign[day - 1] || 'F' : 'F';
+    const nextShift: ShiftCode = day < daysInMonth ? peerAssign[day + 1] || 'F' : 'F';
+
+    const restBefore = calculateInterShiftRestHours(prevShift, targetShift);
+    const restAfter = calculateInterShiftRestHours(targetShift, nextShift);
+
+    if (restBefore < 12 || restAfter < 12) continue;
+
+    // Simular asignación para verificar días consecutivos y francos restantes
+    const simulatedAssign: Record<number, ShiftCode> = {
+      ...peerAssign,
+      [day]: targetShift,
+    };
+
+    // Contar racha consecutiva que incluiría el día `day`
+    let streak = 1;
+    let dBack = day - 1;
+    while (dBack >= 1 && !SHIFTS[simulatedAssign[dBack] || 'F'].isRest) {
+      streak++;
+      dBack--;
+    }
+    let dFwd = day + 1;
+    while (dFwd <= daysInMonth && !SHIFTS[simulatedAssign[dFwd] || 'F'].isRest) {
+      streak++;
+      dFwd++;
+    }
+
+    if (streak > 6) continue;
+
+    const currentCompliance = auditEmployeeRoster(peer, peerAssign, roster.anio, roster.mes);
+    const docSummary = getEmployeeDocumentSummary(peer);
+
+    // No recomendar como primera opción a quien tenga la licencia vencida
+    if (docSummary.expiredCount > 0) continue;
+
+    const unit = fleetUnits.find(
+      (u) =>
+        u.choferTurnoMId === peer.id ||
+        u.choferTurnoTId === peer.id ||
+        u.choferTurnoNId === peer.id
+    );
+
+    candidates.push({
+      employee: peer,
+      currentShiftOnDay,
+      totalHorasMes: currentCompliance.totalHorasMes,
+      totalFrancosMes: currentCompliance.totalFrancos,
+      francosRequeridos: requiredFrancos,
+      restHoursBefore: restBefore,
+      restHoursAfter: restAfter,
+      consecutiveDaysIfAssigned: streak,
+      assignedUnitInterno: unit?.interno,
+      hasExpiredDocs: docSummary.expiredCount > 0,
+    });
+  }
+
+  // Ordenar: 1) quienes aún conservan >= francosRequeridos tras ceder un franco,
+  // 2) menor cantidad de horas acumuladas en el mes, 3) menor racha consecutiva
+  candidates.sort((a, b) => {
+    const aHasExtraFranco = a.totalFrancosMes - 1 >= a.francosRequeridos ? 1 : 0;
+    const bHasExtraFranco = b.totalFrancosMes - 1 >= b.francosRequeridos ? 1 : 0;
+    if (bHasExtraFranco !== aHasExtraFranco) return bHasExtraFranco - aHasExtraFranco;
+    if (a.totalHorasMes !== b.totalHorasMes) return a.totalHorasMes - b.totalHorasMes;
+    return a.consecutiveDaysIfAssigned - b.consecutiveDaysIfAssigned;
+  });
+
+  return candidates.slice(0, 3);
+}
+

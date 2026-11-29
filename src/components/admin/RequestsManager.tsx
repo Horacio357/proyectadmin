@@ -12,7 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { MonthlyRoster, SuggestionRequest } from '../../types';
-import { POSITION_CONFIG, SHIFTS } from '../../data/constants';
+import { MONTH_NAMES, POSITION_CONFIG, SHIFTS } from '../../data/constants';
 
 interface RequestsManagerProps {
   suggestions: SuggestionRequest[];
@@ -32,6 +32,8 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
   const filtered = suggestions.filter((s) =>
     filterStatus === 'TODAS' ? true : s.estado === filterStatus
   );
+
+  const firstPendingId = filtered.find((s) => s.estado === 'PENDIENTE')?.id;
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
@@ -54,7 +56,9 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
           <button
             onClick={() => setFilterStatus('TODAS')}
             className={`px-2.5 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 tabular-nums ${
-              filterStatus === 'TODAS' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-900'
+              filterStatus === 'TODAS'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Todas ({suggestions.length})
@@ -64,7 +68,7 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
             className={`px-2.5 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 tabular-nums ${
               filterStatus === 'PENDIENTE'
                 ? 'bg-amber-600 text-white shadow-xs'
-                : 'text-slate-500 hover:text-slate-900'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Pendientes ({suggestions.filter((s) => s.estado === 'PENDIENTE').length})
@@ -74,7 +78,7 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
             className={`px-2.5 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 tabular-nums ${
               filterStatus === 'APROBADA'
                 ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-500 hover:text-slate-900'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Aprobadas ({suggestions.filter((s) => s.estado === 'APROBADA').length})
@@ -84,7 +88,7 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
             className={`px-2.5 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 ${
               filterStatus === 'RECHAZADA'
                 ? 'bg-rose-600 text-white shadow-xs'
-                : 'text-slate-500 hover:text-slate-900'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Rechazadas
@@ -101,8 +105,10 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
         ) : (
           filtered.map((sug) => {
             const posConfig = POSITION_CONFIG[sug.puesto];
-            const currentTurnoDef = SHIFTS[sug.turnoActual];
+            const currentTurnoDef = SHIFTS[sug.turnoActual] || SHIFTS.F;
             const desiredTurnoDef = sug.turnoDeseado ? SHIFTS[sug.turnoDeseado] : null;
+            const periodLabel = `${MONTH_NAMES[(sug.mes || roster.mes) - 1] || ''} ${sug.anio || roster.anio}`;
+            const isOtherPeriod = sug.mes !== roster.mes || sug.anio !== roster.anio;
 
             return (
               <div
@@ -116,6 +122,15 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
                     <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${posConfig.badgeClass}`}>
                       {posConfig.label}
                     </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                        isOtherPeriod
+                          ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-800'
+                      }`}
+                    >
+                      {periodLabel}
+                    </span>
                     {sug.tipo === 'PERMUTA_1_A_1' && (
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-indigo-50 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700">
                         🔄 Permuta 1 a 1
@@ -123,7 +138,7 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
                     )}
                     <span className="text-slate-300 dark:text-slate-600">•</span>
                     <span className="text-slate-500 tabular-nums">
-                      Fecha: {new Date(sug.fechaCreacion).toLocaleDateString('es-AR')}
+                      Creada: {new Date(sug.fechaCreacion).toLocaleDateString('es-AR')}
                     </span>
                   </div>
 
@@ -172,13 +187,22 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
                   <p className="text-slate-600 dark:text-slate-300 italic bg-slate-50/80 dark:bg-slate-950/50 p-2.5 rounded-xl border border-slate-200/70 dark:border-slate-800/50">
                     "{sug.motivo}"
                   </p>
+                  {sug.respuestaAdmin && (
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      <strong className="text-slate-700 dark:text-slate-300">Resolución Gerencia:</strong> {sug.respuestaAdmin}
+                    </p>
+                  )}
                 </div>
 
                 {/* Acciones del Administrador */}
-                <div className="flex items-center gap-2 shrink-0">
+                <div
+                  data-tour={sug.id === firstPendingId ? 'requests-action' : undefined}
+                  className="flex items-center gap-2 shrink-0"
+                >
                   {sug.estado === 'PENDIENTE' ? (
                     <>
                       <button
+                        type="button"
                         onClick={() => onApproveRequest(sug.id)}
                         className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-all duration-200 shadow-md shadow-emerald-600/20 hover:-translate-y-px active:scale-95"
                       >
@@ -187,6 +211,7 @@ export const RequestsManager: React.FC<RequestsManagerProps> = ({
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => onRejectRequest(sug.id)}
                         className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-rose-50 dark:bg-slate-800 dark:hover:bg-rose-950/40 text-slate-700 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all duration-150 active:scale-95"
                       >

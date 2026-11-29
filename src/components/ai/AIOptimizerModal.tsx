@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sparkles,
   X,
@@ -37,7 +37,19 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState('');
   const [result, setResult] = useState<OptimizationResult | null>(null);
-  const [localReqs, setLocalReqs] = useState<StaffRequirement[]>(requirements);
+  const [localReqs, setLocalReqs] = useState<StaffRequirement[]>(() =>
+    requirements.map((r) => ({ ...r }))
+  );
+
+  // Sincronizar parámetros y limpiar resultados previos al cambiar de mes o reabrir
+  useEffect(() => {
+    if (isOpen) {
+      setLocalReqs(requirements.map((r) => ({ ...r })));
+      setResult(null);
+      setLoading(false);
+      setLoadingStep('');
+    }
+  }, [isOpen, roster.id, requirements]);
 
   if (!isOpen) return null;
 
@@ -46,10 +58,10 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
     setResult(null);
 
     setLoadingStep('1/3 Analizando dotación requerida y preferencias del personal...');
-    await new Promise((r) => setTimeout(r, 600));
+    await new Promise((r) => setTimeout(r, 450));
 
     setLoadingStep('2/3 Aplicando restricciones legales (LCT Art. 197/204 y descanso semanal)...');
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 550));
 
     setLoadingStep('3/3 Asistente IA Gemini procesando el balance óptimo...');
 
@@ -62,7 +74,7 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
       );
 
       setResult(optResult);
-      onUpdateRequirements(localReqs);
+      onUpdateRequirements(localReqs.map((r) => ({ ...r })));
 
       try {
         confetti({
@@ -88,9 +100,19 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
     }
   };
 
+  const updateLocalReq = (idx: number, field: 'minManana' | 'minTarde' | 'minNoche', val: number) => {
+    setLocalReqs((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, [field]: Math.max(0, Math.min(20, val)) } : item))
+    );
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-sm animate-backdrop">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/80 rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] animate-modal-panel">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="ts-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-sm animate-backdrop"
+    >
+      <div className="ts-modal-panel bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/80 rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] animate-modal-panel">
         {/* Cabecera del Modal */}
         <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-slate-800 bg-gradient-to-r from-sky-50/70 via-white to-indigo-50/60 dark:from-slate-950 dark:via-slate-950 dark:to-slate-950 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -166,9 +188,17 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
                       <span className={`px-2 py-0.5 rounded font-bold text-xs ${pos.badgeClass}`}>
                         {pos.plural}
                       </span>
-                      <span className="text-[10px] text-slate-500">
+                      <span className="text-[10px] text-slate-500 tabular-nums">
                         Total:{' '}
-                        {employees.filter((e) => e.puesto === req.puesto && e.role === 'OPERATIVO').length}
+                        {
+                          employees.filter(
+                            (e) =>
+                              e.activo &&
+                              e.puesto === req.puesto &&
+                              e.role === 'OPERATIVO' &&
+                              (e.estadoPerfil === undefined || e.estadoPerfil === 'APROBADO')
+                          ).length
+                        }
                       </span>
                     </div>
 
@@ -180,13 +210,8 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
                           min={0}
                           max={20}
                           value={req.minManana}
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value) || 0;
-                            const next = [...localReqs];
-                            next[idx].minManana = val;
-                            setLocalReqs(next);
-                          }}
-                          className="w-14 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-0.5 text-center text-slate-900 dark:text-white font-mono focus:ring-1 focus:ring-sky-500"
+                          onChange={(e) => updateLocalReq(idx, 'minManana', parseInt(e.target.value) || 0)}
+                          className="w-14 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-0.5 text-center text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all tabular-nums"
                         />
                       </div>
 
@@ -197,13 +222,8 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
                           min={0}
                           max={20}
                           value={req.minTarde}
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value) || 0;
-                            const next = [...localReqs];
-                            next[idx].minTarde = val;
-                            setLocalReqs(next);
-                          }}
-                          className="w-14 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-0.5 text-center text-slate-900 dark:text-white font-mono focus:ring-1 focus:ring-sky-500"
+                          onChange={(e) => updateLocalReq(idx, 'minTarde', parseInt(e.target.value) || 0)}
+                          className="w-14 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-0.5 text-center text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all tabular-nums"
                         />
                       </div>
 
@@ -214,13 +234,8 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
                           min={0}
                           max={20}
                           value={req.minNoche}
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value) || 0;
-                            const next = [...localReqs];
-                            next[idx].minNoche = val;
-                            setLocalReqs(next);
-                          }}
-                          className="w-14 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-0.5 text-center text-slate-900 dark:text-white font-mono focus:ring-1 focus:ring-sky-500"
+                          onChange={(e) => updateLocalReq(idx, 'minNoche', parseInt(e.target.value) || 0)}
+                          className="w-14 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-0.5 text-center text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all tabular-nums"
                         />
                       </div>
                     </div>
@@ -287,6 +302,7 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
               <button
                 disabled={loading}
                 onClick={handleRunOptimization}
+                data-tour="ai-run-btn"
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 via-indigo-600 to-emerald-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md shadow-sky-600/25 hover:shadow-lg transition-all active:scale-95 disabled:opacity-50"
               >
                 {loading ? (
@@ -304,6 +320,7 @@ export const AIOptimizerModal: React.FC<AIOptimizerModalProps> = ({
             ) : (
               <button
                 onClick={handleApply}
+                data-tour="ai-apply-btn"
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/25 hover:shadow-lg transition-all active:scale-95"
               >
                 <CheckCircle2 className="w-4 h-4" />

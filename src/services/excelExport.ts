@@ -9,7 +9,9 @@ export async function exportRosterToExcel(
   // Carga diferida dinámica de XLSX para no penalizar el bundle inicial
   const XLSX = await import('xlsx');
   const daysInMonth = getDaysInMonth(roster.anio, roster.mes);
-  const activeOperativos = employees.filter((e) => e.activo && e.role === 'OPERATIVO');
+  const activeOperativos = employees.filter(
+    (e) => e.activo && e.role === 'OPERATIVO' && (e.estadoPerfil === undefined || e.estadoPerfil === 'APROBADO')
+  );
 
   // Construir cabeceras
   const headers = ['Legajo', 'Empleado', 'Puesto'];

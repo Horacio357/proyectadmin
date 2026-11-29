@@ -1,10 +1,19 @@
-import { Employee, MonthlyRoster, StaffRequirement, SuggestionRequest, ThemeMode } from '../types';
 import {
-  DEFAULT_STAFF_REQUIREMENTS,
-} from '../data/constants';
+  Employee,
+  FleetUnit,
+  MechanicalIncident,
+  MonthlyRoster,
+  StaffRequirement,
+  SuggestionRequest,
+  ThemeMode,
+} from '../types';
+import { DEFAULT_STAFF_REQUIREMENTS } from '../data/constants';
 import {
+  buildDefaultDocumentsForEmployee,
   generateInitialAssignments,
   INITIAL_EMPLOYEES,
+  INITIAL_FLEET_UNITS,
+  INITIAL_MECHANICAL_INCIDENTS,
   INITIAL_SUGGESTIONS,
 } from '../data/seedData';
 
@@ -14,11 +23,45 @@ const STORAGE_KEYS = {
   SUGGESTIONS: 'turnosmart_suggestions_v1',
   REQUIREMENTS: 'turnosmart_requirements_v1',
   API_KEY: 'turnosmart_gemini_key_v1',
+  GOOGLE_MAPS_KEY: 'turnosmart_gmaps_key_v1',
   CURRENT_USER_ID: 'turnosmart_current_user_id_v1',
   THEME: 'turnosmart_theme_v2',
+  TUTORIAL: 'turnosmart_tutorial_v1',
+  FLEET_UNITS: 'turnosmart_fleet_units_v1',
+  MECHANICAL_INCIDENTS: 'turnosmart_mech_incidents_v1',
 };
 
+export interface TutorialProgress {
+  completed: boolean;
+  xp: number;
+  completedMissions: string[];
+}
+
 export const storageService = {
+  getTutorialState(): TutorialProgress {
+    const fallback: TutorialProgress = {
+      completed: false,
+      xp: 0,
+      completedMissions: [],
+    };
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.TUTORIAL);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return {
+        completed: Boolean(parsed.completed),
+        xp: typeof parsed.xp === 'number' ? parsed.xp : 0,
+        completedMissions: Array.isArray(parsed.completedMissions) ? parsed.completedMissions : [],
+      };
+    } catch {
+      return fallback;
+    }
+  },
+
+  saveTutorialState(state: TutorialProgress): void {
+    localStorage.setItem(STORAGE_KEYS.TUTORIAL, JSON.stringify(state));
+  },
+
   getTheme(): ThemeMode {
     const raw = localStorage.getItem(STORAGE_KEYS.THEME);
     if (raw === 'light' || raw === 'dark') {
@@ -39,7 +82,15 @@ export const storageService = {
       return INITIAL_EMPLOYEES;
     }
     try {
-      return JSON.parse(raw);
+      const parsed: Employee[] = JSON.parse(raw);
+      const hydrated = parsed.map((emp) => ({
+        ...emp,
+        documentacion:
+          emp.documentacion && emp.documentacion.length > 0
+            ? emp.documentacion
+            : buildDefaultDocumentsForEmployee(emp.id, emp.legajo, emp.puesto),
+      }));
+      return hydrated;
     } catch {
       return INITIAL_EMPLOYEES;
     }
@@ -47,6 +98,40 @@ export const storageService = {
 
   saveEmployees(employees: Employee[]): void {
     localStorage.setItem(STORAGE_KEYS.EMPLOYEES, JSON.stringify(employees));
+  },
+
+  getFleetUnits(): FleetUnit[] {
+    const raw = localStorage.getItem(STORAGE_KEYS.FLEET_UNITS);
+    if (!raw) {
+      this.saveFleetUnits(INITIAL_FLEET_UNITS);
+      return INITIAL_FLEET_UNITS;
+    }
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return INITIAL_FLEET_UNITS;
+    }
+  },
+
+  saveFleetUnits(units: FleetUnit[]): void {
+    localStorage.setItem(STORAGE_KEYS.FLEET_UNITS, JSON.stringify(units));
+  },
+
+  getMechanicalIncidents(): MechanicalIncident[] {
+    const raw = localStorage.getItem(STORAGE_KEYS.MECHANICAL_INCIDENTS);
+    if (!raw) {
+      this.saveMechanicalIncidents(INITIAL_MECHANICAL_INCIDENTS);
+      return INITIAL_MECHANICAL_INCIDENTS;
+    }
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return INITIAL_MECHANICAL_INCIDENTS;
+    }
+  },
+
+  saveMechanicalIncidents(incidents: MechanicalIncident[]): void {
+    localStorage.setItem(STORAGE_KEYS.MECHANICAL_INCIDENTS, JSON.stringify(incidents));
   },
 
   getRosterKey(year: number, month: number): string {
@@ -131,6 +216,14 @@ export const storageService = {
     localStorage.setItem(STORAGE_KEYS.API_KEY, key.trim());
   },
 
+  getGoogleMapsApiKey(): string {
+    return localStorage.getItem(STORAGE_KEYS.GOOGLE_MAPS_KEY) || '';
+  },
+
+  saveGoogleMapsApiKey(key: string): void {
+    localStorage.setItem(STORAGE_KEYS.GOOGLE_MAPS_KEY, key.trim());
+  },
+
   getCurrentUserId(): string {
     return localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID) || INITIAL_EMPLOYEES[0].id;
   },
@@ -144,6 +237,8 @@ export const storageService = {
     localStorage.removeItem(STORAGE_KEYS.ROSTER);
     localStorage.removeItem(STORAGE_KEYS.SUGGESTIONS);
     localStorage.removeItem(STORAGE_KEYS.REQUIREMENTS);
+    localStorage.removeItem(STORAGE_KEYS.FLEET_UNITS);
+    localStorage.removeItem(STORAGE_KEYS.MECHANICAL_INCIDENTS);
     // Limpiar claves dinámicas de meses
     if (typeof localStorage !== 'undefined') {
       const keysToRemove: string[] = [];
@@ -157,3 +252,4 @@ export const storageService = {
     }
   },
 };
+

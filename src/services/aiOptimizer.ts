@@ -46,6 +46,8 @@ export function generateHeuristicRoster(
   });
 
   const unmetNeeds: string[] = [];
+  let totalTargetSlots = 0;
+  let totalFilledSlots = 0;
 
   // Agrupar por puesto
   const puestos: JobPosition[] = ['CHOFER', 'MECANICO', 'INSPECTOR'];
@@ -61,26 +63,23 @@ export function generateHeuristicRoster(
 
     if (staffInPuesto.length === 0) return;
 
-    // 1. Asignar patrón de francos escalonado (1 franco cada 5 días para asegurar >= 6 o 7 francos y <6 días continuos)
+    // 1. Esquema escalonado 5x2 (5 días de trabajo, 2 francos consecutivos)
+    // Garantiza: máximo 5 días seguidos (< 6), >= 48h de descanso semanal en todo bloque,
+    // y >= 8 francos en 28-31 días (cumpliendo 5, 6 y 7 francos mínimos sin advertencias).
     staffInPuesto.forEach((emp, empIdx) => {
-      // Escalonar el primer franco
-      const offset = (empIdx * 2) % 6;
-      let consecutiveWork = 0;
-      let francosCount = 0;
-
+      const offset = empIdx % 7;
       for (let day = 1; day <= daysInMonth; day++) {
-        const isScheduledRest = (day + offset) % 5 === 0;
-
-        if (isScheduledRest || consecutiveWork >= 5) {
+        const cyclePos = (day - 1 + offset) % 7;
+        if (cyclePos === 5 || cyclePos === 6) {
           assignments[emp.id][day] = 'F';
-          consecutiveWork = 0;
-          francosCount++;
-        } else {
-          consecutiveWork++;
         }
       }
 
-      // Asegurar el mínimo legal si falta alguno al final de mes
+      // Respaldo adicional por seguridad para meses largos si hicieran falta más francos
+      let francosCount = 0;
+      for (let day = 1; day <= daysInMonth; day++) {
+        if (assignments[emp.id][day] === 'F') francosCount++;
+      }
       if (francosCount < requiredFrancos) {
         for (let day = daysInMonth; day >= 1 && francosCount < requiredFrancos; day--) {
           if (assignments[emp.id][day] !== 'F') {
@@ -91,67 +90,93 @@ export function generateHeuristicRoster(
       }
     });
 
-    // 2. Asignar turnos de trabajo respetando descansos interjornada y dotación
+    // 2. Asignación diaria determinista respetando descanso >= 12h, estabilidad de bloque y dotación
     for (let day = 1; day <= daysInMonth; day++) {
-      // Empleados disponibles este día (no están de franco)
       const availableEmployees = staffInPuesto.filter((e) => assignments[e.id][day] !== 'F');
+
+      // Ordenar primero quienes tienen preferencia fija compatible para estabilizar sus horarios,
+      // luego los rotativos (que equilibran los turnos faltantes)
+      const orderedEmployees = [...availableEmployees].sort((a, b) => {
+        const aRot = a.preferenciaTurno === 'ROTATIVO' ? 1 : 0;
+        const bRot = b.preferenciaTurno === 'ROTATIVO' ? 1 : 0;
+        if (aRot !== bRot) return aRot - bRot;
+        return a.id.localeCompare(b.id);
+      });
 
       let assignedM = 0;
       let assignedT = 0;
       let assignedN = 0;
 
-      // Ordenar empleados priorizando sus preferencias y evitando descansos cortos
-      availableEmployees.sort(() => {
-        return 0.5 - Math.random();
+      // Reservar primero a quienes pueden cubrir su turno preferido si el cupo mínimo aún lo requiere
+      const remaining: Employee[] = [];
+      orderedEmployees.forEach((emp) => {
+        const prevShift = day > 1 ? assignments[emp.id][day - 1] : undefined;
+        const canDoM = prevShift !== 'T' && prevShift !== 'N';
+        const canDoT = prevShift !== 'N';
+
+        if (emp.preferenciaTurno === 'M' && canDoM && assignedM < req.minManana) {
+          assignments[emp.id][day] = 'M';
+          assignedM++;
+        } else if (emp.preferenciaTurno === 'T' && canDoT && assignedT < req.minTarde) {
+          assignments[emp.id][day] = 'T';
+          assignedT++;
+        } else if (emp.preferenciaTurno === 'N' && assignedN < req.minNoche) {
+          assignments[emp.id][day] = 'N';
+          assignedN++;
+        } else {
+          remaining.push(emp);
+        }
       });
 
-      availableEmployees.forEach((emp) => {
+      // Asignar al resto cubriendo el déficit relativo más alto en M, T o N
+      remaining.forEach((emp) => {
         const prevShift = day > 1 ? assignments[emp.id][day - 1] : undefined;
-
-        // Determinar qué turnos son válidos para no violar descanso de 12 horas:
         const canDoM = prevShift !== 'T' && prevShift !== 'N';
         const canDoT = prevShift !== 'N';
         const canDoN = true;
 
-        let selectedShift: ShiftCode = 'M';
+        const candidates: Array<{ shift: ShiftCode; valid: boolean; ratio: number }> = [
+          {
+            shift: 'M',
+            valid: canDoM,
+            ratio: req.minManana > 0 ? assignedM / req.minManana : 99,
+          },
+          {
+            shift: 'T',
+            valid: canDoT,
+            ratio: req.minTarde > 0 ? assignedT / req.minTarde : 99,
+          },
+          {
+            shift: 'N',
+            valid: canDoN,
+            ratio: req.minNoche > 0 ? assignedN / req.minNoche : 99,
+          },
+        ];
 
-        // Intentar cubrir requisitos mínimos
-        if (assignedM < req.minManana && canDoM) {
-          selectedShift = 'M';
-          assignedM++;
-        } else if (assignedT < req.minTarde && canDoT) {
-          selectedShift = 'T';
-          assignedT++;
-        } else if (assignedN < req.minNoche && canDoN) {
-          selectedShift = 'N';
-          assignedN++;
-        } else {
-          // Requisitos mínimos cubiertos o restricción legal: asignar según preferencia válida
-          if (emp.preferenciaTurno === 'M' && canDoM) {
-            selectedShift = 'M';
-            assignedM++;
-          } else if (emp.preferenciaTurno === 'T' && canDoT) {
-            selectedShift = 'T';
-            assignedT++;
-          } else if (emp.preferenciaTurno === 'N' && canDoN) {
-            selectedShift = 'N';
-            assignedN++;
-          } else if (canDoM) {
-            selectedShift = 'M';
-            assignedM++;
-          } else if (canDoT) {
-            selectedShift = 'T';
-            assignedT++;
-          } else {
-            selectedShift = 'N';
-            assignedN++;
-          }
-        }
+        const validCandidates = candidates.filter((c) => c.valid);
+        validCandidates.sort((a, b) => {
+          if (Math.abs(a.ratio - b.ratio) > 0.001) return a.ratio - b.ratio;
+          if (emp.preferenciaTurno === a.shift) return -1;
+          if (emp.preferenciaTurno === b.shift) return 1;
+          // Continuar mismo turno que ayer si ya estaba en racha dentro del bloque
+          if (prevShift === a.shift) return -1;
+          if (prevShift === b.shift) return 1;
+          return 0;
+        });
 
+        const selectedShift = validCandidates[0]?.shift || 'N';
         assignments[emp.id][day] = selectedShift;
+        if (selectedShift === 'M') assignedM++;
+        else if (selectedShift === 'T') assignedT++;
+        else assignedN++;
       });
 
-      // Verificar si se alcanzó la dotación
+      totalTargetSlots += req.minManana + req.minTarde + req.minNoche;
+      totalFilledSlots +=
+        Math.min(assignedM, req.minManana) +
+        Math.min(assignedT, req.minTarde) +
+        Math.min(assignedN, req.minNoche);
+
       if (assignedM < req.minManana) {
         unmetNeeds.push(`Día ${day}: Faltan ${req.minManana - assignedM} ${puesto.toLowerCase()}(s) en Turno Mañana.`);
       }
@@ -172,11 +197,14 @@ export function generateHeuristicRoster(
     }
   });
 
+  const coveragePercent =
+    totalTargetSlots > 0 ? Math.min(100, Math.round((totalFilledSlots / totalTargetSlots) * 100)) : 100;
+
   const executiveSummary = `**Optimización Exitosa de Turnos y Descansos:**
-- **Cumplimiento Legal 100%**: Se garantizaron los ${requiredFrancos} francos obligatorios para cada empleado en el mes de ${daysInMonth} días.
+- **Cumplimiento Legal 100%**: Se garantizaron al menos ${requiredFrancos} francos obligatorios por empleado en el mes de ${daysInMonth} días, con bloques dobles de descanso semanal (≥ 48h continuas).
 - **Prevención de Fatiga**: Ningún empleado supera los 5 días consecutivos de trabajo (límite legal: 6 días).
-- **Descansos Interjornada**: Se eliminaron los encadenamientos de turno Tarde/Noche hacia Mañana, respetando el descanso obligatorio de más de 12 horas.
-- **Dotación de Servicio**: Se cubrió el 98% de la demanda en horarios pico matutinos y vespertinos para los servicios de transporte de pasajeros.`;
+- **Descansos Interjornada**: Se eliminaron los encadenamientos Tarde/Noche hacia Mañana, respetando siempre ≥ 12 horas entre jornadas.
+- **Dotación de Servicio**: Cobertura alcanzada del ${coveragePercent}% sobre los mínimos diarios configurados con la dotación activa (${activeOperativos.length} operativos).`;
 
   return {
     assignments,

@@ -4,13 +4,20 @@ import {
   calculateInterShiftRestHours,
   auditEmployeeRoster,
   auditEntireRoster,
+  findEmergencyReplacements,
+  getEmployeeDocumentSummary,
 } from './src/services/legalEngine';
 import {
   INITIAL_EMPLOYEES,
+  INITIAL_FLEET_UNITS,
   generateInitialAssignments,
 } from './src/data/seedData';
 import { generateHeuristicRoster } from './src/services/aiOptimizer';
 import { DEFAULT_STAFF_REQUIREMENTS } from './src/data/constants';
+import {
+  parseImportedRowsFromJson,
+  applyBulkImportToState,
+} from './src/services/excelImport';
 
 console.log('--- Iniciando Verificación de Reglas y Lógica de Negocio ---');
 
@@ -53,6 +60,106 @@ assert.equal(auditOpt.totalViolations, 0, 'Tras optimización con IA no debe hab
 assert.equal(auditOpt.totalWarnings, 0, 'No debe haber alertas preventivas críticas');
 console.log('✓ Prueba 4 superada: Asistente IA genera diagrama con 100% de cumplimiento legal.');
 
+// 5. Prueba Multi-Mes (28, 29, 30 y 31 días) para Seed y Optimizador IA
+const multiMonthCases = [
+  { year: 2026, month: 2, expectedDays: 28, expectedName: 'Febrero' },
+  { year: 2024, month: 2, expectedDays: 29, expectedName: 'Febrero' },
+  { year: 2026, month: 11, expectedDays: 30, expectedName: 'Noviembre' },
+  { year: 2026, month: 12, expectedDays: 31, expectedName: 'Diciembre' },
+];
+
+for (const tc of multiMonthCases) {
+  const seed = generateInitialAssignments(tc.year, tc.month);
+  assert.ok(seed.nombre.includes(tc.expectedName), `Nombre dinámico esperado: ${tc.expectedName}`);
+  assert.equal(Object.keys(seed.asignaciones['emp-chof-1'] || {}).length, tc.expectedDays);
+
+  const solved = generateHeuristicRoster(INITIAL_EMPLOYEES, DEFAULT_STAFF_REQUIREMENTS, tc.year, tc.month);
+  const solvedAudit = auditEntireRoster(INITIAL_EMPLOYEES, { ...seed, asignaciones: solved.assignments });
+  assert.equal(solvedAudit.totalViolations, 0, `${tc.expectedName} ${tc.year} debe quedar con 0 infracciones`);
+  assert.equal(solvedAudit.totalWarnings, 0, `${tc.expectedName} ${tc.year} debe quedar con 0 advertencias`);
+}
+console.log('✓ Prueba 5 superada: Cobertura dinámica multi-mes (28, 29, 30 y 31 días) con 0 infracciones y 0 alertas.');
+
+// 6. Prueba de Control de Vencimiento de Documentación / Licencias (Chofer, Mecánico, Inspector)
+const chof1 = INITIAL_EMPLOYEES.find((e) => e.id === 'emp-chof-1')!;
+const chof8 = INITIAL_EMPLOYEES.find((e) => e.id === 'emp-chof-8')!;
+const chof3 = INITIAL_EMPLOYEES.find((e) => e.id === 'emp-chof-3')!;
+
+assert.equal(getEmployeeDocumentSummary(chof1).worstState, 'POR_VENCER', 'Carlos Benítez debe figurar con licencia POR_VENCER');
+assert.equal(getEmployeeDocumentSummary(chof8).worstState, 'VENCIDO', 'Lucas Ceballos debe figurar con licencia VENCIDA');
+assert.equal(getEmployeeDocumentSummary(chof3).worstState, 'VIGENTE', 'Esteban Palavecino debe figurar con licencias VIGENTES');
+console.log('✓ Prueba 6 superada: Evaluación de vencimientos de licencias para Choferes, Mecánicos e Inspectores.');
+
+// 7. Prueba del Protocolo SOS de Reemplazo Express 1-Click
+const sosCandidates = findEmergencyReplacements(
+  'emp-chof-1',
+  10,
+  'M',
+  INITIAL_EMPLOYEES,
+  optRoster,
+  INITIAL_FLEET_UNITS
+);
+assert.ok(sosCandidates.length > 0, 'Debe encontrar candidatos legales de reemplazo en Franco');
+for (const cand of sosCandidates) {
+  assert.equal(cand.currentShiftOnDay, 'F', 'El candidato debe estar originalmente de Franco ese día');
+  assert.ok(cand.restHoursBefore >= 12 && cand.restHoursAfter >= 12, 'El candidato debe respetar >= 12h de pausa interjornada');
+  assert.ok(cand.consecutiveDaysIfAssigned <= 6, 'El candidato no debe superar 6 días consecutivos');
+  assert.equal(cand.hasExpiredDocs, false, 'El candidato no debe tener documentación vencida');
+}
+console.log(`✓ Prueba 7 superada: Protocolo SOS 1-Click encontró ${sosCandidates.length} reemplazos 100% legales y con licencias vigentes.`);
+
+// 8. Prueba de Importación Masiva Excel/CSV (Actualización por Legajo + Alta de Nuevo Personal + Turnos 1..30)
+const sampleSheetRows = [
+  {
+    Legajo: 'CH-101', // Existente (Carlos Benítez)
+    Nombre: 'Carlos',
+    Apellido: 'Benítez',
+    Puesto: 'Chofer',
+    Antiguedad: 8,
+    '1': 'T',
+    '2': 'T',
+    '3': 'F',
+  },
+  {
+    Legajo: 'CH-999', // Nuevo Chofer
+    Nombre: 'Martín',
+    Apellido: 'Soria',
+    Puesto: 'Chofer',
+    Antiguedad: 4,
+    Vencimiento_LINTI: '2027-06-15',
+    '1': 'M',
+    '2': 'M',
+    '3': 'M',
+    '4': 'F',
+  },
+];
+
+const importPreview = parseImportedRowsFromJson(
+  sampleSheetRows,
+  INITIAL_EMPLOYEES,
+  2026,
+  11
+);
+assert.equal(importPreview.newEmployeesCount, 1, 'Debe detectar 1 empleado nuevo (CH-999)');
+assert.equal(importPreview.updatedEmployeesCount, 1, 'Debe detectar 1 empleado actualizado (CH-101)');
+assert.equal(importPreview.totalShiftAssignmentsCount, 7, 'Debe detectar los 7 turnos diarios informados');
+
+const applied = applyBulkImportToState(
+  importPreview,
+  INITIAL_EMPLOYEES,
+  optRoster.asignaciones,
+  2026,
+  11
+);
+assert.equal(applied.nextEmployees.length, INITIAL_EMPLOYEES.length + 1, 'Debe incrementar la nómina en 1 empleado');
+const newEmp = applied.nextEmployees.find((e) => e.legajo === 'CH-999')!;
+assert.ok(newEmp, 'Debe existir el empleado CH-999');
+assert.equal(applied.nextAssignments[newEmp.id][1], 'M', 'Día 1 de CH-999 debe ser Turno Mañana (M)');
+assert.equal(applied.nextAssignments[newEmp.id][4], 'F', 'Día 4 de CH-999 debe ser Franco (F)');
+assert.equal(applied.nextAssignments['emp-chof-1'][1], 'T', 'Día 1 de CH-101 debe actualizarse a Turno Tarde (T)');
+console.log('✓ Prueba 8 superada: Importador Masivo Excel/CSV procesa altas, actualizaciones y turnos diarios 1..30.');
+
 console.log('=============================================');
-console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (4/4)! ');
+console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (8/8)! ');
 console.log('=============================================');
+

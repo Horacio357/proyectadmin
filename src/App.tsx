@@ -1,17 +1,42 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Navbar } from './components/layout/Navbar';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import confetti from 'canvas-confetti';
+import { Navbar, NavTabId } from './components/layout/Navbar';
 import { ShiftMatrix } from './components/matrix/ShiftMatrix';
 import { EmployeePortal } from './components/employee/EmployeePortal';
 import { RequestsManager } from './components/admin/RequestsManager';
 import { LegalAuditPanel } from './components/legal/LegalAuditPanel';
 import { StaffManager } from './components/admin/StaffManager';
+import { FleetTrafficPanel } from './components/fleet/FleetTrafficPanel';
 import { AIOptimizerModal } from './components/ai/AIOptimizerModal';
 import { ApiKeyModal } from './components/common/ApiKeyModal';
-import { Employee, MonthlyRoster, ShiftCode, StaffRequirement, SuggestionRequest, ThemeMode } from './types';
-import { storageService } from './services/storageService';
-import { auditEntireRoster } from './services/legalEngine';
+import { EmployeeDrawer360 } from './components/common/EmployeeDrawer360';
+import { CommandPaletteModal } from './components/common/CommandPaletteModal';
+import {
+  NotificationCenterDrawer,
+  ActivityLogEntry,
+} from './components/common/NotificationCenterDrawer';
+import {
+  TutorialOverlay,
+  TUTORIAL_MISSIONS,
+  TutorialMissionId,
+} from './components/tutorial/TutorialOverlay';
+import {
+  Employee,
+  FleetUnit,
+  MechanicalIncident,
+  MonthlyAssignments,
+  MonthlyRoster,
+  ShiftCode,
+  StaffRequirement,
+  SuggestionRequest,
+  ThemeMode,
+} from './types';
+import { storageService, TutorialProgress } from './services/storageService';
+import { auditEntireRoster, getEmployeeDocumentSummary } from './services/legalEngine';
 import { exportRosterToExcel } from './services/excelExport';
-import { getDaysInMonth, MONTH_NAMES } from './data/constants';
+import { applyBulkImportToState, BulkImportPreviewResult } from './services/excelImport';
+import { BulkImportModal } from './components/admin/BulkImportModal';
+import { getDaysInMonth, MONTH_NAMES, SHIFTS } from './data/constants';
 
 export const App: React.FC = () => {
   // Modo Día / Modo Noche (arranca en Modo Día por defecto)
@@ -37,34 +62,29 @@ export const App: React.FC = () => {
     storageService.saveTheme(theme);
   }, [theme]);
 
-  const toggleTheme = () => {
-    setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      showToast(next === 'dark' ? '🌙 Modo Noche (Oscuro) activado' : '☀️ Modo Día (Claro) activado');
-      return next;
-    });
-  };
-
-  const handleSetTheme = (newTheme: ThemeMode) => {
-    if (newTheme === theme) return;
-    setTheme(newTheme);
-    showToast(newTheme === 'dark' ? '🌙 Modo Noche (Oscuro) activado' : '☀️ Modo Día (Claro) activado');
-  };
-
   // Estado principal persistente
   const [employees, setEmployees] = useState<Employee[]>(() => storageService.getEmployees());
   const [roster, setRoster] = useState<MonthlyRoster>(() => storageService.getRoster(2026, 11));
   const [suggestions, setSuggestions] = useState<SuggestionRequest[]>(() => storageService.getSuggestions());
   const [requirements, setRequirements] = useState<StaffRequirement[]>(() => storageService.getRequirements());
+  const [fleetUnits, setFleetUnits] = useState<FleetUnit[]>(() => storageService.getFleetUnits());
+  const [incidents, setIncidents] = useState<MechanicalIncident[]>(() =>
+    storageService.getMechanicalIncidents()
+  );
+  const [googleMapsApiKey, setGoogleMapsApiKey] = useState<string>(() =>
+    storageService.getGoogleMapsApiKey()
+  );
 
-  // Navegación multimes dinámica con persistencia independiente
-  const handleChangeMonth = (newYear: number, newMonth: number) => {
-    setCurrentYear(newYear);
-    setCurrentMonth(newMonth);
-    const nextRoster = storageService.getRoster(newYear, newMonth);
-    setRoster(nextRoster);
-    showToast(`Diagrama de ${MONTH_NAMES[newMonth - 1]} ${newYear} cargado.`);
-  };
+  // Historial Deshacer / Rehacer (Ctrl+Z / Ctrl+Y) para la Matriz de Turnos
+  const [undoStack, setUndoStack] = useState<MonthlyAssignments[]>([]);
+  const [redoStack, setRedoStack] = useState<MonthlyAssignments[]>([]);
+
+  // Bitácora de Actividad Reciente y Modales UX Enterprise
+  const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [selectedEmployee360Id, setSelectedEmployee360Id] = useState<string | null>(null);
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
 
   // Usuario simulado actual
   const [currentUserId, setCurrentUserId] = useState<string>(() => storageService.getCurrentUserId());
@@ -72,33 +92,269 @@ export const App: React.FC = () => {
     return employees.find((e) => e.id === currentUserId) || employees[0];
   }, [employees, currentUserId]);
 
+  const selectedEmployee360 = useMemo(() => {
+    if (!selectedEmployee360Id) return null;
+    return employees.find((e) => e.id === selectedEmployee360Id) || null;
+  }, [employees, selectedEmployee360Id]);
+
   // Navegación de pestañas
-  const [activeTab, setActiveTab] = useState<'matrix' | 'portal' | 'requests' | 'audit' | 'staff'>(
+  const [activeTab, setActiveTab] = useState<NavTabId>(
     currentUser.role === 'SUPER_ADMIN' ? 'matrix' : 'portal'
   );
 
-  // Modales
+  // Modales y Toast
   const [isAIOptimizerOpen, setIsAIOptimizerOpen] = useState(false);
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [toastNotification, setToastNotification] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const missionTimerRef = useRef<number | null>(null);
 
-  // Cada vez que cambie de rol, sincronizar pestaña por defecto
-  useEffect(() => {
-    if (currentUser.role === 'OPERATIVO' && activeTab !== 'portal') {
-      setActiveTab('portal');
-    }
-  }, [currentUser]);
+  // Estado del Tutorial Interactivo estilo Videojuego
+  const [tutorialProgress, setTutorialProgress] = useState<TutorialProgress>(() =>
+    storageService.getTutorialState()
+  );
+  const [tutorialPhase, setTutorialPhase] = useState<'idle' | 'briefing' | 'active' | 'victory'>(() =>
+    storageService.getTutorialState().completed ? 'idle' : 'briefing'
+  );
+  const [missionIndex, setMissionIndex] = useState<number>(0);
+  const [isTutorialReplay, setIsTutorialReplay] = useState<boolean>(false);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
     setToastNotification(msg);
+    setActivityLog((prev) => [
+      {
+        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        message: msg,
+        timestamp: new Date().toLocaleTimeString('es-AR', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      },
+      ...prev.slice(0, 29),
+    ]);
     toastTimerRef.current = window.setTimeout(() => {
       setToastNotification(null);
       toastTimerRef.current = null;
     }, 3500);
+  }, []);
+
+  useEffect(() => {
+    if (tutorialPhase === 'active') {
+      document.body.dataset.tutorialActive = 'true';
+    } else {
+      delete document.body.dataset.tutorialActive;
+    }
+    return () => {
+      delete document.body.dataset.tutorialActive;
+    };
+  }, [tutorialPhase]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (missionTimerRef.current) window.clearTimeout(missionTimerRef.current);
+    };
+  }, []);
+
+  // Cada vez que cambie de rol, sincronizar pestaña por defecto (permitiendo 'fleet' en ambos roles)
+  useEffect(() => {
+    if (currentUser.role === 'OPERATIVO' && activeTab !== 'portal' && activeTab !== 'fleet') {
+      setActiveTab('portal');
+    } else if (currentUser.role === 'SUPER_ADMIN' && activeTab === 'portal') {
+      setActiveTab('matrix');
+    }
+  }, [currentUser, activeTab]);
+
+  // Asegurar contexto gerencial y solicitud pendiente de práctica cuando el tutorial inicia o avanza
+  const prepareTutorialContext = useCallback(
+    (targetMissionIdx: number) => {
+      const targetMission = TUTORIAL_MISSIONS[targetMissionIdx];
+      if (!targetMission) return;
+
+      const superAdmin = employees.find((e) => e.role === 'SUPER_ADMIN');
+      if (superAdmin && currentUserId !== superAdmin.id) {
+        setCurrentUserId(superAdmin.id);
+        storageService.saveCurrentUserId(superAdmin.id);
+      }
+
+      if (targetMission.id === 'matrix_edit') {
+        setActiveTab('matrix');
+      }
+
+      if (targetMission.id === 'requests_resolve') {
+        const hasPending = suggestions.some((s) => s.estado === 'PENDIENTE');
+        if (!hasPending) {
+          const practiceReq: SuggestionRequest = {
+            id: `sug-tut-${Date.now()}`,
+            usuarioId: 'emp-chof-1',
+            usuarioNombre: 'Carlos Benítez',
+            puesto: 'CHOFER',
+            dia: 12,
+            mes: currentMonth,
+            anio: currentYear,
+            tipo: 'PEDIDO_FRANCO',
+            turnoActual: 'M',
+            turnoDeseado: 'F',
+            motivo: 'Solicitud de práctica del Tutorial: renovación de carnet profesional.',
+            estado: 'PENDIENTE',
+            fechaCreacion: new Date().toISOString(),
+          };
+          const nextSugs = [practiceReq, ...suggestions];
+          setSuggestions(nextSugs);
+          storageService.saveSuggestions(nextSugs);
+        }
+      }
+    },
+    [employees, currentUserId, suggestions, currentMonth, currentYear]
+  );
+
+  // Completar una misión activa del tutorial
+  const completeMission = useCallback(
+    (missionId: TutorialMissionId, delayMs: number = 350) => {
+      if (tutorialPhase !== 'active') return;
+      const currentMission = TUTORIAL_MISSIONS[missionIndex];
+      if (!currentMission || currentMission.id !== missionId) return;
+
+      if (missionTimerRef.current) {
+        window.clearTimeout(missionTimerRef.current);
+      }
+
+      const nextCompleted = tutorialProgress.completedMissions.includes(missionId)
+        ? tutorialProgress.completedMissions
+        : [...tutorialProgress.completedMissions, missionId];
+      const nextXp = TUTORIAL_MISSIONS.filter((m) => nextCompleted.includes(m.id)).reduce(
+        (sum, m) => sum + m.xp,
+        0
+      );
+
+      showToast(`🎯 ¡Misión ${currentMission.number} superada! +${currentMission.xp} XP`);
+
+      const nextIndex = missionIndex + 1;
+      const isFinalMission = nextIndex >= TUTORIAL_MISSIONS.length;
+
+      const updatedProgress: TutorialProgress = {
+        completed: tutorialProgress.completed || isFinalMission,
+        xp: Math.max(tutorialProgress.xp, nextXp),
+        completedMissions: nextCompleted,
+      };
+      setTutorialProgress(updatedProgress);
+      storageService.saveTutorialState(updatedProgress);
+
+      missionTimerRef.current = window.setTimeout(() => {
+        if (isFinalMission) {
+          setTutorialPhase('victory');
+          try {
+            confetti({
+              particleCount: 110,
+              spread: 80,
+              origin: { y: 0.55 },
+            });
+          } catch {
+            // Ignorar si confetti no está disponible en entorno headless
+          }
+        } else {
+          prepareTutorialContext(nextIndex);
+          setMissionIndex(nextIndex);
+        }
+        missionTimerRef.current = null;
+      }, delayMs);
+    },
+    [tutorialPhase, missionIndex, tutorialProgress, showToast, prepareTutorialContext]
+  );
+
+  // Auto-completar Misión 3 en cuanto el usuario abre la pestaña de Auditoría Legal
+  useEffect(() => {
+    if (tutorialPhase === 'active' && activeTab === 'audit') {
+      completeMission('audit_view', 550);
+    }
+  }, [tutorialPhase, activeTab, completeMission]);
+
+  const handleOpenTutorial = () => {
+    setIsAIOptimizerOpen(false);
+    setIsApiKeyModalOpen(false);
+    setIsTutorialReplay(tutorialProgress.completed);
+    setMissionIndex(0);
+    setTutorialPhase('briefing');
+  };
+
+  const handleStartMissions = () => {
+    const superAdmin = employees.find((e) => e.role === 'SUPER_ADMIN');
+    if (superAdmin) {
+      setCurrentUserId(superAdmin.id);
+      storageService.saveCurrentUserId(superAdmin.id);
+    }
+    setActiveTab('matrix');
+    setMissionIndex(0);
+    const resetProgress: TutorialProgress = {
+      completed: tutorialProgress.completed,
+      xp: tutorialProgress.completed ? tutorialProgress.xp : 0,
+      completedMissions: [],
+    };
+    setTutorialProgress(resetProgress);
+    setTutorialPhase('active');
+  };
+
+  const handleFinishTutorialVictory = (resetDemo?: boolean) => {
+    const finalProgress: TutorialProgress = {
+      completed: true,
+      xp: TUTORIAL_MISSIONS.reduce((sum, m) => sum + m.xp, 0),
+      completedMissions: TUTORIAL_MISSIONS.map((m) => m.id),
+    };
+    setTutorialProgress(finalProgress);
+    storageService.saveTutorialState(finalProgress);
+    setTutorialPhase('idle');
+    setIsTutorialReplay(false);
+
+    if (resetDemo) {
+      storageService.resetAllData();
+      setEmployees(storageService.getEmployees());
+      setCurrentYear(2026);
+      setCurrentMonth(11);
+      setRoster(storageService.getRoster(2026, 11));
+      setSuggestions(storageService.getSuggestions());
+      setRequirements(storageService.getRequirements());
+      setActiveTab('matrix');
+      showToast('Entrenamiento completado. Datos demo iniciales restaurados.');
+    } else {
+      setActiveTab('matrix');
+      showToast('🏆 ¡Sistema desbloqueado! Bienvenido a TurnoSmart Enterprise.');
+    }
+  };
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      showToast(next === 'dark' ? '🌙 Modo Noche (Oscuro) activado' : '☀️ Modo Día (Claro) activado');
+      return next;
+    });
+    completeMission('theme', 500);
+  };
+
+  const handleSetTheme = (newTheme: ThemeMode) => {
+    if (newTheme === theme) {
+      if (tutorialPhase === 'active' && TUTORIAL_MISSIONS[missionIndex]?.id === 'theme') {
+        showToast('💡 Haz clic en el otro modo ("Noche") para probar el contraste.');
+      }
+      return;
+    }
+    setTheme(newTheme);
+    showToast(newTheme === 'dark' ? '🌙 Modo Noche (Oscuro) activado' : '☀️ Modo Día (Claro) activado');
+    completeMission('theme', 500);
+  };
+
+  // Navegación multimes dinámica con persistencia independiente
+  const handleChangeMonth = (newYear: number, newMonth: number) => {
+    setCurrentYear(newYear);
+    setCurrentMonth(newMonth);
+    setUndoStack([]);
+    setRedoStack([]);
+    const nextRoster = storageService.getRoster(newYear, newMonth);
+    setRoster(nextRoster);
+    showToast(`Diagrama de ${MONTH_NAMES[newMonth - 1]} ${newYear} cargado.`);
   };
 
   // Auditoría en tiempo real del diagrama mensual completo
@@ -106,8 +362,97 @@ export const App: React.FC = () => {
     return auditEntireRoster(employees, roster);
   }, [employees, roster]);
 
+  // Guardar snapshot en la pila de Deshacer antes de mutar asignaciones
+  const pushUndoSnapshot = useCallback((currentAssign: MonthlyAssignments) => {
+    const cloned: MonthlyAssignments = JSON.parse(JSON.stringify(currentAssign));
+    setUndoStack((prev) => [cloned, ...prev.slice(0, 29)]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const [previousAssign, ...restUndo] = undoStack;
+    const currentClone: MonthlyAssignments = JSON.parse(JSON.stringify(roster.asignaciones));
+    setRedoStack((prev) => [currentClone, ...prev.slice(0, 29)]);
+    setUndoStack(restUndo);
+
+    setRoster((prev) => {
+      const updated: MonthlyRoster = {
+        ...prev,
+        asignaciones: previousAssign,
+        updatedAt: new Date().toISOString(),
+      };
+      storageService.saveRoster(updated);
+      return updated;
+    });
+    showToast('↩️ Cambio deshecho (Ctrl+Z).');
+  }, [undoStack, roster.asignaciones, showToast]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const [nextAssign, ...restRedo] = redoStack;
+    const currentClone: MonthlyAssignments = JSON.parse(JSON.stringify(roster.asignaciones));
+    setUndoStack((prev) => [currentClone, ...prev.slice(0, 29)]);
+    setRedoStack(restRedo);
+
+    setRoster((prev) => {
+      const updated: MonthlyRoster = {
+        ...prev,
+        asignaciones: nextAssign,
+        updatedAt: new Date().toISOString(),
+      };
+      storageService.saveRoster(updated);
+      return updated;
+    });
+    showToast('↪️ Cambio rehecho (Ctrl+Y).');
+  }, [redoStack, roster.asignaciones, showToast]);
+
+  // Atajos globales de teclado: Ctrl+K (Buscador Global), Ctrl+Z (Deshacer), Ctrl+Y / Ctrl+Shift+Z (Rehacer)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const isMod = e.ctrlKey || e.metaKey;
+      if (!isMod) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isInputFocused =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isInputFocused) return;
+
+      if (key === 'z' && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (redoStack.length > 0) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [undoStack.length, redoStack.length, handleUndo, handleRedo]);
+
   // Actualización individual de celda en la matriz
   const handleUpdateShift = (employeeId: string, day: number, newShift: ShiftCode) => {
+    const currentShift = roster.asignaciones[employeeId]?.[day];
+    if (currentShift === newShift) return;
+
+    pushUndoSnapshot(roster.asignaciones);
     setRoster((prev) => {
       const nextAsignaciones = {
         ...prev.asignaciones,
@@ -126,10 +471,12 @@ export const App: React.FC = () => {
       storageService.saveRoster(updatedRoster);
       return updatedRoster;
     });
+    completeMission('matrix_edit', 450);
   };
 
   // Actualización en lote (por ejemplo plantillas de francos o IA)
   const handleBulkUpdate = (newAssignments: MonthlyRoster['asignaciones']) => {
+    pushUndoSnapshot(roster.asignaciones);
     setRoster((prev) => {
       const updatedRoster: MonthlyRoster = {
         ...prev,
@@ -144,6 +491,7 @@ export const App: React.FC = () => {
 
   // Aplicación del resultado de la IA
   const handleApplyOptimization = (newAssignments: MonthlyRoster['asignaciones']) => {
+    pushUndoSnapshot(roster.asignaciones);
     setRoster((prev) => {
       const updatedRoster: MonthlyRoster = {
         ...prev,
@@ -155,9 +503,10 @@ export const App: React.FC = () => {
       showToast('¡Diagrama optimizado con IA aplicado con éxito! Cumplimiento legal 100%');
       return updatedRoster;
     });
+    completeMission('ai_optimize', 550);
   };
 
-  // Aprobación de solicitudes de cambio de turno con actualización instantánea en la grilla
+  // Aprobación de solicitudes respetando mes/año exacto de la solicitud
   const handleApproveRequest = (requestId: string) => {
     const sug = suggestions.find((s) => s.id === requestId);
     if (!sug) return;
@@ -168,46 +517,89 @@ export const App: React.FC = () => {
     setSuggestions(updatedSuggestions);
     storageService.saveSuggestions(updatedSuggestions);
 
-    if (sug.tipo === 'PERMUTA_1_A_1' && sug.companeroId && sug.turnoDeseado) {
-      // Impacto atómico simultáneo en ambas filas de la matriz
-      setRoster((prev) => {
-        const nextAsignaciones = {
-          ...prev.asignaciones,
-          [sug.usuarioId]: {
-            ...(prev.asignaciones[sug.usuarioId] || {}),
-            [sug.dia]: sug.turnoDeseado!,
-          },
-          [sug.companeroId!]: {
-            ...(prev.asignaciones[sug.companeroId!] || {}),
-            [sug.dia]: sug.turnoActual,
-          },
-        };
+    const isActivePeriod = sug.anio === roster.anio && sug.mes === roster.mes;
 
-        const updatedRoster: MonthlyRoster = {
-          ...prev,
-          asignaciones: nextAsignaciones,
+    const applyToRosterObj = (baseRoster: MonthlyRoster): MonthlyRoster => {
+      if (sug.tipo === 'PERMUTA_1_A_1' && sug.companeroId && sug.turnoDeseado) {
+        const currentShiftUser = baseRoster.asignaciones[sug.usuarioId]?.[sug.dia] || sug.turnoActual;
+        const currentShiftCoworker = baseRoster.asignaciones[sug.companeroId]?.[sug.dia] || sug.turnoDeseado;
+
+        return {
+          ...baseRoster,
+          asignaciones: {
+            ...baseRoster.asignaciones,
+            [sug.usuarioId]: {
+              ...(baseRoster.asignaciones[sug.usuarioId] || {}),
+              [sug.dia]: currentShiftCoworker,
+            },
+            [sug.companeroId]: {
+              ...(baseRoster.asignaciones[sug.companeroId] || {}),
+              [sug.dia]: currentShiftUser,
+            },
+          },
           updatedAt: new Date().toISOString(),
         };
+      }
 
-        storageService.saveRoster(updatedRoster);
-        return updatedRoster;
-      });
+      if (sug.turnoDeseado) {
+        return {
+          ...baseRoster,
+          asignaciones: {
+            ...baseRoster.asignaciones,
+            [sug.usuarioId]: {
+              ...(baseRoster.asignaciones[sug.usuarioId] || {}),
+              [sug.dia]: sug.turnoDeseado,
+            },
+          },
+          updatedAt: new Date().toISOString(),
+        };
+      }
 
-      showToast(`✅ Permuta 1 a 1 entre ${sug.usuarioNombre} y ${sug.companeroNombre} aprobada e impactada en el diagrama.`);
+      return baseRoster;
+    };
+
+    if (sug.tipo === 'PERMUTA_1_A_1' && sug.companeroId && sug.turnoDeseado) {
+      if (isActivePeriod) {
+        setRoster((prev) => {
+          const updated = applyToRosterObj(prev);
+          storageService.saveRoster(updated);
+          return updated;
+        });
+      } else {
+        const targetRoster = storageService.getRoster(sug.anio, sug.mes);
+        storageService.saveRoster(applyToRosterObj(targetRoster));
+      }
+      showToast(`✅ Permuta 1 a 1 entre ${sug.usuarioNombre} y ${sug.companeroNombre} aprobada (${MONTH_NAMES[sug.mes - 1]}).`);
     } else if (sug.turnoDeseado) {
-      handleUpdateShift(sug.usuarioId, sug.dia, sug.turnoDeseado);
-      showToast(`Solicitud de ${sug.usuarioNombre} aprobada e impactada en el diagrama.`);
+      if (isActivePeriod) {
+        setRoster((prev) => {
+          const updated = applyToRosterObj(prev);
+          storageService.saveRoster(updated);
+          return updated;
+        });
+      } else {
+        const targetRoster = storageService.getRoster(sug.anio, sug.mes);
+        storageService.saveRoster(applyToRosterObj(targetRoster));
+      }
+      showToast(`✅ Solicitud de ${sug.usuarioNombre} aprobada e impactada en ${MONTH_NAMES[sug.mes - 1]}.`);
+    } else {
+      showToast(`✅ Observación de ${sug.usuarioNombre} marcada como aprobada.`);
     }
+
+    completeMission('requests_resolve', 450);
   };
 
   // Rechazo de solicitud
-  const handleRejectRequest = (requestId: string) => {
+  const handleRejectRequest = (requestId: string, reason?: string) => {
     const updatedSuggestions = suggestions.map((s) =>
-      s.id === requestId ? { ...s, estado: 'RECHAZADA' as const } : s
+      s.id === requestId
+        ? { ...s, estado: 'RECHAZADA' as const, ...(reason ? { respuestaAdmin: reason } : {}) }
+        : s
     );
     setSuggestions(updatedSuggestions);
     storageService.saveSuggestions(updatedSuggestions);
     showToast('Solicitud rechazada');
+    completeMission('requests_resolve', 450);
   };
 
   // Aceptar / Homologar Perfil de Chofer, Mecánico o Inspector
@@ -326,16 +718,231 @@ export const App: React.FC = () => {
     if (window.confirm('¿Deseas reiniciar los datos a la versión inicial de prueba?')) {
       storageService.resetAllData();
       const freshEmployees = storageService.getEmployees();
+      setCurrentYear(2026);
+      setCurrentMonth(11);
       const freshRoster = storageService.getRoster(2026, 11);
       const freshSuggestions = storageService.getSuggestions();
       const freshRequirements = storageService.getRequirements();
+      const freshFleetUnits = storageService.getFleetUnits();
+      const freshIncidents = storageService.getMechanicalIncidents();
 
       setEmployees(freshEmployees);
       setRoster(freshRoster);
       setSuggestions(freshSuggestions);
       setRequirements(freshRequirements);
+      setFleetUnits(freshFleetUnits);
+      setIncidents(freshIncidents);
       showToast('Datos reiniciados al estado demo.');
     }
+  };
+
+  // Protocolo SOS 1-Click: Cubrir ausencia de último momento
+  const handleApplyEmergencyReplacement = (
+    absentEmployeeId: string,
+    replacementEmployeeId: string,
+    day: number,
+    targetShift: ShiftCode
+  ) => {
+    const absentEmp = employees.find((e) => e.id === absentEmployeeId);
+    const replacementEmp = employees.find((e) => e.id === replacementEmployeeId);
+    if (!absentEmp || !replacementEmp) return;
+
+    setRoster((prev) => {
+      const updatedRoster: MonthlyRoster = {
+        ...prev,
+        asignaciones: {
+          ...prev.asignaciones,
+          [absentEmployeeId]: {
+            ...(prev.asignaciones[absentEmployeeId] || {}),
+            [day]: 'L', // Pasa a Licencia Justificada / Ausencia cubierta
+          },
+          [replacementEmployeeId]: {
+            ...(prev.asignaciones[replacementEmployeeId] || {}),
+            [day]: targetShift,
+          },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      storageService.saveRoster(updatedRoster);
+      return updatedRoster;
+    });
+
+    showToast(
+      `🚨 S.O.S. Cubierto: ${replacementEmp.nombre} ${replacementEmp.apellido} cubre el ${SHIFTS[targetShift].label} del día ${day} (por ${absentEmp.nombre} ${absentEmp.apellido}).`
+    );
+  };
+
+  // Actualizar flota
+  const handleUpdateFleetUnits = (updatedUnits: FleetUnit[]) => {
+    setFleetUnits(updatedUnits);
+    storageService.saveFleetUnits(updatedUnits);
+  };
+
+  // Despachar unidad de reserva para cubrir un relevo demorado por tránsito
+  const handleDispatchReserveUnit = (delayedUnitId: string, reserveUnitId: string) => {
+    const delayed = fleetUnits.find((u) => u.id === delayedUnitId);
+    const reserve = fleetUnits.find((u) => u.id === reserveUnitId);
+    if (!delayed || !reserve) return;
+
+    const updated = fleetUnits.map((u) => {
+      if (u.id === delayedUnitId) {
+        return {
+          ...u,
+          demoraMinutos: 0,
+          duracionTransitoRealMin: u.duracionTeoricaMin,
+          nivelCongestion: 'FLUIDO' as const,
+          estadoUnidad: 'EN_SERVICIO' as const,
+          tramoActual: `${u.cabeceraRelevo} (Relevo cubierto con ${reserve.interno})`,
+        };
+      }
+      if (u.id === reserveUnitId) {
+        return {
+          ...u,
+          estadoUnidad: 'EN_SERVICIO' as const,
+          linea: delayed.linea,
+          choferTurnoTId: delayed.choferTurnoTId,
+          tramoActual: `En servicio activo cubriendo relevo de ${delayed.interno}`,
+        };
+      }
+      return u;
+    });
+
+    setFleetUnits(updated);
+    storageService.saveFleetUnits(updated);
+    showToast(
+      `🚍 ${reserve.interno} despachado a ${delayed.cabeceraRelevo}. Relevo de las ${delayed.horarioRelevoTeoricoM_T} hs garantizado sin demora.`
+    );
+  };
+
+  // Crear nueva orden de taller / falla mecánica
+  const handleCreateIncident = (newInc: MechanicalIncident) => {
+    const nextIncidents = [newInc, ...incidents];
+    setIncidents(nextIncidents);
+    storageService.saveMechanicalIncidents(nextIncidents);
+
+    if (newInc.prioridad === 'CRITICA_PARADA') {
+      const updatedFleet = fleetUnits.map((u) =>
+        u.id === newInc.unitId
+          ? {
+              ...u,
+              estadoUnidad: 'EN_TALLER' as const,
+              velocidadKmh: 0,
+              demoraMinutos: 0,
+              tramoActual: 'Taller Central Tafí Viejo (Ingreso por falla crítica)',
+            }
+          : u
+      );
+      setFleetUnits(updatedFleet);
+      storageService.saveFleetUnits(updatedFleet);
+    }
+
+    showToast(
+      `🔧 Orden de taller creada para ${newInc.interno} (${newInc.reportadoPorNombre}).`
+    );
+  };
+
+  // Actualizar estado de orden de reparación en taller
+  const handleUpdateIncidentStatus = (
+    incidentId: string,
+    newStatus: 'ABIERTA' | 'EN_REPARACION' | 'RESUELTA',
+    mecanicoId?: string,
+    notas?: string
+  ) => {
+    const targetInc = incidents.find((i) => i.id === incidentId);
+    if (!targetInc) return;
+
+    const mechanic = mecanicoId ? employees.find((e) => e.id === mecanicoId) : undefined;
+
+    const nextIncidents = incidents.map((i) =>
+      i.id === incidentId
+        ? {
+            ...i,
+            estado: newStatus,
+            ...(mechanic
+              ? {
+                  mecanicoAsignadoId: mechanic.id,
+                  mecanicoAsignadoNombre: `${mechanic.nombre} ${mechanic.apellido}`,
+                }
+              : {}),
+            ...(notas ? { notasMecanico: notas } : {}),
+            ...(newStatus === 'RESUELTA' ? { fechaResolucion: new Date().toISOString() } : {}),
+          }
+        : i
+    );
+    setIncidents(nextIncidents);
+    storageService.saveMechanicalIncidents(nextIncidents);
+
+    if (newStatus === 'EN_REPARACION') {
+      const nextFleet = fleetUnits.map((u) =>
+        u.id === targetInc.unitId
+          ? {
+              ...u,
+              estadoUnidad: 'EN_TALLER' as const,
+              velocidadKmh: 0,
+              demoraMinutos: 0,
+              tramoActual: 'Taller Central (En fosa de reparación)',
+            }
+          : u
+      );
+      setFleetUnits(nextFleet);
+      storageService.saveFleetUnits(nextFleet);
+      showToast(`🔧 ${targetInc.interno} ingresado a fosa de reparación.`);
+    } else if (newStatus === 'RESUELTA') {
+      const nextFleet = fleetUnits.map((u) =>
+        u.id === targetInc.unitId
+          ? {
+              ...u,
+              estadoUnidad: 'EN_SERVICIO' as const,
+              velocidadKmh: 42,
+              demoraMinutos: 0,
+              tramoActual: 'Alta mecánica confirmada • En servicio normal',
+            }
+          : u
+      );
+      setFleetUnits(nextFleet);
+      storageService.saveFleetUnits(nextFleet);
+      showToast(`✅ Alta mecánica otorgada a ${targetInc.interno}. Unidad devuelta a servicio.`);
+    }
+  };
+
+  // Solicitar franco para renovación de documentación desde el Dashboard del Trabajador
+  const handleRequestDocumentRenewalFranco = (docId: string, docTitle: string) => {
+    // 1. Marcar documento como renovación en trámite
+    const nextEmployees = employees.map((emp) => {
+      if (emp.id !== currentUser.id) return emp;
+      return {
+        ...emp,
+        documentacion: (emp.documentacion || []).map((d) =>
+          d.id === docId ? { ...d, renovacionEnTramite: true } : d
+        ),
+      };
+    });
+    setEmployees(nextEmployees);
+    storageService.saveEmployees(nextEmployees);
+
+    // 2. Generar solicitud automática de Franco en el Buzón Gerencial
+    const targetDay = 15;
+    const currentShift = roster.asignaciones[currentUser.id]?.[targetDay] || 'M';
+    const newReq: SuggestionRequest = {
+      id: `sug-doc-${Date.now()}`,
+      usuarioId: currentUser.id,
+      usuarioNombre: `${currentUser.nombre} ${currentUser.apellido}`,
+      puesto: currentUser.puesto,
+      dia: targetDay,
+      mes: roster.mes,
+      anio: roster.anio,
+      tipo: 'PEDIDO_FRANCO',
+      turnoActual: currentShift,
+      turnoDeseado: 'F',
+      motivo: `Trámite de renovación obligatoria: ${docTitle}.`,
+      estado: 'PENDIENTE',
+      fechaCreacion: new Date().toISOString(),
+    };
+    const nextSugs = [newReq, ...suggestions];
+    setSuggestions(nextSugs);
+    storageService.saveSuggestions(nextSugs);
+
+    showToast(`📋 Solicitud de franco para renovar "${docTitle}" enviada a Gerencia.`);
   };
 
   // Exportar Excel de forma asíncrona (Code-Splitting diferido)
@@ -349,10 +956,79 @@ export const App: React.FC = () => {
     }
   };
 
+  // Aplicar importación masiva desde Excel (.xlsx/.xls) o CSV (.csv)
+  const handleConfirmBulkImport = (preview: BulkImportPreviewResult) => {
+    pushUndoSnapshot(roster.asignaciones);
+
+    const { nextEmployees, nextAssignments } = applyBulkImportToState(
+      preview,
+      employees,
+      roster.asignaciones,
+      roster.anio,
+      roster.mes
+    );
+
+    setEmployees(nextEmployees);
+    storageService.saveEmployees(nextEmployees);
+
+    const updatedRoster: MonthlyRoster = {
+      ...roster,
+      asignaciones: nextAssignments,
+      updatedAt: new Date().toISOString(),
+    };
+    setRoster(updatedRoster);
+    storageService.saveRoster(updatedRoster);
+
+    showToast(
+      `📥 Importación masiva aplicada: ${preview.newEmployeesCount} nuevos, ${preview.updatedEmployeesCount} actualizados y ${preview.totalShiftAssignmentsCount} turnos cargados.`
+    );
+  };
+
+  // Asignar unidad fija a un chofer desde la Ficha 360°
+  const handleAssignUnitToDriver = (
+    unitId: string,
+    shiftSlot: 'M' | 'T' | 'N',
+    employeeId: string
+  ) => {
+    const updated = fleetUnits.map((u) => {
+      if (u.id !== unitId) return u;
+      return {
+        ...u,
+        ...(shiftSlot === 'M' ? { choferTurnoMId: employeeId } : {}),
+        ...(shiftSlot === 'T' ? { choferTurnoTId: employeeId } : {}),
+        ...(shiftSlot === 'N' ? { choferTurnoNId: employeeId } : {}),
+      };
+    });
+    setFleetUnits(updated);
+    storageService.saveFleetUnits(updated);
+    const unit = fleetUnits.find((u) => u.id === unitId);
+    const emp = employees.find((e) => e.id === employeeId);
+    if (unit && emp) {
+      showToast(`🚍 ${unit.interno} vinculado a ${emp.nombre} ${emp.apellido} (Turno ${shiftSlot}).`);
+    }
+  };
+
   const pendingRequestsCount = suggestions.filter((s) => s.estado === 'PENDIENTE').length;
   const pendingProfilesCount = employees.filter(
     (e) => e.role === 'OPERATIVO' && e.estadoPerfil === 'PENDIENTE'
   ).length;
+  const delayedUnitsCount = fleetUnits.filter(
+    (u) => u.demoraMinutos >= 10 && u.estadoUnidad !== 'EN_TALLER'
+  ).length;
+  const openIncidentsCount = incidents.filter((i) => i.estado !== 'RESUELTA').length;
+  const employeesWithDocAlertsCount = employees
+    .filter((e) => e.role === 'OPERATIVO' && e.activo)
+    .filter((emp) => getEmployeeDocumentSummary(emp).worstState !== 'VIGENTE').length;
+  const totalNotificationsCount =
+    delayedUnitsCount +
+    employeesWithDocAlertsCount +
+    openIncidentsCount +
+    pendingRequestsCount +
+    (auditSummary.totalViolations > 0 ? 1 : 0);
+
+  const currentUserDocSummary = getEmployeeDocumentSummary(currentUser);
+  const urgentDocsCountForCurrentUser =
+    currentUserDocSummary.expiredCount + currentUserDocSummary.expiringSoonCount;
 
   return (
     <div className="min-h-screen bg-[#f4f7fb] bg-[radial-gradient(ellipse_90%_45%_at_50%_-10%,rgba(14,165,233,0.08),transparent)] dark:bg-slate-950 dark:bg-none text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-300 w-full overflow-x-hidden">
@@ -369,38 +1045,72 @@ export const App: React.FC = () => {
         onSelectTab={setActiveTab}
         onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
         onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        totalNotificationsCount={totalNotificationsCount}
         onResetData={handleResetData}
         onExportExcel={handleExportExcel}
         pendingRequestsCount={pendingRequestsCount}
         pendingProfilesCount={pendingProfilesCount}
+        delayedUnitsCount={delayedUnitsCount}
+        urgentDocsCountForCurrentUser={urgentDocsCountForCurrentUser}
         theme={theme}
         onToggleTheme={toggleTheme}
         onSetTheme={handleSetTheme}
         currentYear={currentYear}
         currentMonth={currentMonth}
         onChangeMonth={handleChangeMonth}
+        tutorialCompleted={tutorialProgress.completed}
+        tutorialXp={tutorialProgress.xp}
+        onStartTutorial={handleOpenTutorial}
       />
 
       {/* Notificación Toast flotante */}
       {toastNotification && (
-        <div className="fixed bottom-4 right-4 left-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-md z-50 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-slate-800 dark:text-sky-100 font-semibold text-xs px-4 py-3 rounded-2xl shadow-popover dark:shadow-xl border border-sky-200/90 dark:border-sky-500/40 flex items-center gap-2.5 animate-toast-in">
+        <div className="fixed bottom-16 md:bottom-6 right-4 left-4 sm:left-auto sm:right-6 max-w-md z-[75] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-slate-800 dark:text-sky-100 font-semibold text-xs px-4 py-3 rounded-2xl shadow-popover dark:shadow-xl border border-sky-200/90 dark:border-sky-500/40 flex items-center gap-2.5 animate-toast-in">
           <span className="w-2 h-2 rounded-full bg-sky-500 flex-shrink-0 animate-pulse" />
           <span>{toastNotification}</span>
         </div>
       )}
 
-      {/* Contenido Principal según Pestaña Activa */}
-      <main className="flex-1 max-w-[1920px] w-full mx-auto p-3 sm:p-5 lg:p-6 xl:p-8">
+      {/* Contenido Principal según Pestaña Activa (con padding inferior en móvil para la Bottom Bar) */}
+      <main className="flex-1 max-w-[1920px] w-full mx-auto p-3 pb-20 md:pb-6 sm:p-5 lg:p-6 xl:p-8">
         <div key={activeTab} className="animate-tab-enter">
           {activeTab === 'matrix' && (
             <ShiftMatrix
               roster={roster}
               employees={employees}
               requirements={requirements}
+              fleetUnits={fleetUnits}
               onUpdateShift={handleUpdateShift}
               onBulkUpdate={handleBulkUpdate}
+              onApplyEmergencyReplacement={(absId, repId, day, sh) => {
+                pushUndoSnapshot(roster.asignaciones);
+                handleApplyEmergencyReplacement(absId, repId, day, sh);
+              }}
+              onSelectEmployee360={(emp) => setSelectedEmployee360Id(emp.id)}
+              canUndo={undoStack.length > 0}
+              canRedo={redoStack.length > 0}
+              undoCount={undoStack.length}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
               onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
               onExportExcel={handleExportExcel}
+              onOpenBulkImport={() => setIsBulkImportOpen(true)}
+            />
+          )}
+
+          {activeTab === 'fleet' && (
+            <FleetTrafficPanel
+              fleetUnits={fleetUnits}
+              incidents={incidents}
+              employees={employees}
+              googleMapsApiKey={googleMapsApiKey}
+              onUpdateFleetUnits={handleUpdateFleetUnits}
+              onDispatchReserveUnit={handleDispatchReserveUnit}
+              onCreateIncident={handleCreateIncident}
+              onUpdateIncidentStatus={handleUpdateIncidentStatus}
+              onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
             />
           )}
 
@@ -410,7 +1120,13 @@ export const App: React.FC = () => {
               employees={employees}
               roster={roster}
               suggestions={suggestions}
+              fleetUnits={fleetUnits}
+              incidents={incidents}
               onSubmitRequest={handleSubmitRequest}
+              onCreateIncident={handleCreateIncident}
+              onUpdateIncidentStatus={handleUpdateIncidentStatus}
+              onRequestDocumentRenewalFranco={handleRequestDocumentRenewalFranco}
+              onUpdateEmployee={handleUpdateEmployee}
             />
           )}
 
@@ -438,10 +1154,72 @@ export const App: React.FC = () => {
               onAddEmployee={handleAddEmployee}
               onApproveProfile={handleApproveProfile}
               onDenyProfile={handleDenyProfile}
+              onOpenBulkImport={() => setIsBulkImportOpen(true)}
             />
           )}
         </div>
       </main>
+
+      {/* Inspector Lateral Deslizante: Ficha 360° del Empleado */}
+      <EmployeeDrawer360
+        employee={selectedEmployee360}
+        onClose={() => setSelectedEmployee360Id(null)}
+        roster={roster}
+        fleetUnits={fleetUnits}
+        onUpdateEmployee={handleUpdateEmployee}
+        onUpdateShift={handleUpdateShift}
+        onAssignUnitToDriver={handleAssignUnitToDriver}
+      />
+
+      {/* Modal de Importación Masiva desde Excel (.xlsx/.xls) o CSV (.csv) */}
+      <BulkImportModal
+        isOpen={isBulkImportOpen}
+        onClose={() => setIsBulkImportOpen(false)}
+        existingEmployees={employees}
+        year={currentYear}
+        month={currentMonth}
+        onConfirmImport={handleConfirmBulkImport}
+      />
+
+      {/* Buscador Global Instantáneo / Command Palette (Ctrl+K) */}
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        employees={employees}
+        fleetUnits={fleetUnits}
+        incidents={incidents}
+        theme={theme}
+        canUndo={undoStack.length > 0}
+        onSelectEmployee360={(emp) => setSelectedEmployee360Id(emp.id)}
+        onSwitchUserProfile={(emp) => {
+          setCurrentUserId(emp.id);
+          storageService.saveCurrentUserId(emp.id);
+          setActiveTab('portal');
+          showToast(`👤 Simulando sesión de ${emp.nombre} ${emp.apellido} (${emp.legajo}).`);
+        }}
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
+        onExportExcel={handleExportExcel}
+        onOpenBulkImport={() => setIsBulkImportOpen(true)}
+        onToggleTheme={toggleTheme}
+        onUndo={handleUndo}
+        onStartTutorial={handleOpenTutorial}
+      />
+
+      {/* Centro de Notificaciones Unificado & Bitácora Operativa */}
+      <NotificationCenterDrawer
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        employees={employees}
+        fleetUnits={fleetUnits}
+        incidents={incidents}
+        suggestions={suggestions}
+        auditSummary={auditSummary}
+        activityLog={activityLog}
+        onClearActivityLog={() => setActivityLog([])}
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        onSelectEmployee360={(emp) => setSelectedEmployee360Id(emp.id)}
+      />
 
       {/* Modal de Optimización con IA */}
       <AIOptimizerModal
@@ -457,14 +1235,42 @@ export const App: React.FC = () => {
         onApplyOptimization={handleApplyOptimization}
       />
 
-      {/* Modal de Clave API de Gemini */}
+      {/* Modal de Claves API (Google Maps Platform & Gemini AI) */}
       <ApiKeyModal
         isOpen={isApiKeyModalOpen}
         onClose={() => setIsApiKeyModalOpen(false)}
-        onKeySaved={() => {
-          showToast('Clave de Gemini guardada.');
+        onKeySaved={(_geminiKey, gMapsKey) => {
+          setGoogleMapsApiKey(gMapsKey || '');
+          showToast('Configuración de claves API guardada.');
         }}
+      />
+
+      {/* Sistema de Tutorial Interactivo estilo Videojuego */}
+      <TutorialOverlay
+        phase={tutorialPhase}
+        missionIndex={missionIndex}
+        xp={tutorialProgress.xp}
+        isReplay={isTutorialReplay}
+        activeTab={activeTab === 'fleet' ? 'matrix' : activeTab}
+        isAIOptimizerOpen={isAIOptimizerOpen}
+        onStartMissions={handleStartMissions}
+        onExitTutorial={() => {
+          if (!tutorialProgress.completed) {
+            const skippedState: TutorialProgress = {
+              ...tutorialProgress,
+              completed: true,
+            };
+            setTutorialProgress(skippedState);
+            storageService.saveTutorialState(skippedState);
+            showToast('Entrenamiento omitido. Puedes abrirlo cuando quieras desde el botón "Tutorial".');
+          }
+          setTutorialPhase('idle');
+          setIsTutorialReplay(false);
+        }}
+        onFinishVictory={handleFinishTutorialVictory}
+        onQuickNavigate={(tab) => setActiveTab(tab)}
       />
     </div>
   );
 };
+

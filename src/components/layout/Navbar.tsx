@@ -18,29 +18,43 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  GraduationCap,
+  Navigation,
+  Search,
+  Bell,
 } from 'lucide-react';
 import { Employee, RosterAuditSummary, ThemeMode } from '../../types';
 import { MONTH_NAMES, POSITION_CONFIG } from '../../data/constants';
+
+export type NavTabId = 'matrix' | 'fleet' | 'portal' | 'requests' | 'audit' | 'staff';
 
 interface NavbarProps {
   currentUser: Employee;
   employees: Employee[];
   onSelectUser: (user: Employee) => void;
   auditSummary: RosterAuditSummary;
-  activeTab: 'matrix' | 'portal' | 'requests' | 'audit' | 'staff';
-  onSelectTab: (tab: 'matrix' | 'portal' | 'requests' | 'audit' | 'staff') => void;
+  activeTab: NavTabId;
+  onSelectTab: (tab: NavTabId) => void;
   onOpenAIOptimizer: () => void;
   onOpenApiKeyModal: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenNotifications?: () => void;
+  totalNotificationsCount?: number;
   onResetData: () => void;
   onExportExcel: () => void;
   pendingRequestsCount: number;
   pendingProfilesCount?: number;
+  delayedUnitsCount?: number;
+  urgentDocsCountForCurrentUser?: number;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onSetTheme?: (theme: ThemeMode) => void;
   currentYear: number;
   currentMonth: number;
   onChangeMonth: (year: number, month: number) => void;
+  tutorialCompleted?: boolean;
+  tutorialXp?: number;
+  onStartTutorial?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -52,21 +66,29 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   onOpenAIOptimizer,
   onOpenApiKeyModal,
+  onOpenCommandPalette,
+  onOpenNotifications,
+  totalNotificationsCount = 0,
   onResetData,
   onExportExcel,
   pendingRequestsCount,
   pendingProfilesCount = 0,
+  delayedUnitsCount = 0,
+  urgentDocsCountForCurrentUser = 0,
   theme,
   onToggleTheme,
   onSetTheme,
   currentYear,
   currentMonth,
   onChangeMonth,
+  tutorialCompleted = false,
+  tutorialXp = 0,
+  onStartTutorial,
 }) => {
   const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const handleTabClick = (tab: 'matrix' | 'portal' | 'requests' | 'audit' | 'staff') => {
+  const handleTabClick = (tab: NavTabId) => {
     onSelectTab(tab);
     setMobileMenuOpen(false);
   };
@@ -100,53 +122,61 @@ export const Navbar: React.FC<NavbarProps> = ({
                 Enterprise
               </span>
             </div>
-            <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 hidden xl:block truncate">
+            <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 hidden 2xl:block truncate">
               Gestión Integral & Validación Laboral • Tucumán
             </p>
           </div>
         </div>
 
-        {/* Semáforo Global e Indicadores Legales (Visible en pantallas 2xl para evitar colapso en laptops) */}
-        <div className="hidden 2xl:flex items-center gap-3 bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200/90 dark:border-slate-800/80 px-4 py-1.5 rounded-full shadow-xs flex-shrink-0 transition-colors">
-          <div className="flex items-center gap-2">
+        {/* Semáforo Global Clickeable (Visible en xl+ para notebooks y escritorio) */}
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => handleTabClick('audit')}
+            title="Ir al panel de Auditoría Legal & Semáforo"
+            className="hidden xl:flex items-center gap-2.5 bg-slate-50/90 hover:bg-white dark:bg-slate-950/70 dark:hover:bg-slate-950 border border-slate-200/90 dark:border-slate-800/80 px-3.5 py-1.5 rounded-full shadow-xs hover:shadow-sm flex-shrink-0 transition-all active:scale-98"
+          >
+            <div className="flex items-center gap-1.5">
+              {auditSummary.totalViolations > 0 ? (
+                <span className="flex h-2.5 w-2.5 relative">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
+                </span>
+              ) : (
+                <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+              )}
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Semáforo:</span>
+            </div>
+
             {auditSummary.totalViolations > 0 ? (
-              <span className="flex h-3 w-3 relative">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500"></span>
-              </span>
+              <div className="flex items-center gap-1 text-xs text-rose-700 dark:text-rose-400 font-bold bg-rose-50 dark:bg-rose-500/10 px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-500/20 tabular-nums">
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>{auditSummary.totalViolations} Infracciones</span>
+              </div>
             ) : (
-              <span className="inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+              <div className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 font-medium bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/20">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>100% Conforme</span>
+              </div>
             )}
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Semáforo:</span>
-          </div>
 
-          {auditSummary.totalViolations > 0 ? (
-            <div className="flex items-center gap-1.5 text-xs text-rose-700 dark:text-rose-400 font-bold bg-rose-50 dark:bg-rose-500/10 px-2.5 py-0.5 rounded-full border border-rose-200 dark:border-rose-500/20 tabular-nums">
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{auditSummary.totalViolations} Infracciones</span>
+            <div className="hidden 2xl:block h-4 w-px bg-slate-200 dark:bg-slate-800" />
+
+            <div className="hidden 2xl:block text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              Ahorro:{' '}
+              <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                ${auditSummary.estimatedFinesAvoidedArs.toLocaleString('es-AR')} ARS
+              </span>
             </div>
-          ) : (
-            <div className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium bg-emerald-50 dark:bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/20">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>100% Conforme</span>
-            </div>
-          )}
-
-          <div className="h-4 w-px bg-slate-200 dark:bg-slate-800" />
-
-          <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-            Ahorro:{' '}
-            <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-              ${auditSummary.estimatedFinesAvoidedArs.toLocaleString('es-AR')} ARS
-            </span>
-          </div>
-        </div>
+          </button>
+        )}
 
         {/* Acciones Rápidas & Switchers */}
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
           {/* Navegador Multimes Flexible (visible en sm+) */}
           <div className="hidden sm:flex items-center bg-slate-100/85 dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/80 rounded-xl p-0.5 sm:p-1 text-xs">
             <button
+              type="button"
               onClick={() => {
                 if (currentMonth === 1) onChangeMonth(currentYear - 1, 12);
                 else onChangeMonth(currentYear, currentMonth - 1);
@@ -162,6 +192,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </span>
 
             <button
+              type="button"
               onClick={() => {
                 if (currentMonth === 12) onChangeMonth(currentYear + 1, 1);
                 else onChangeMonth(currentYear, currentMonth + 1);
@@ -177,6 +208,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             <>
               {/* Botón Optimizar con IA (visible en md+) */}
               <button
+                type="button"
+                data-tour="ai-optimizer-trigger"
                 onClick={onOpenAIOptimizer}
                 className="hidden md:flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md shadow-sky-600/20 hover:shadow-lg hover:shadow-sky-500/25 hover:-translate-y-px transition-all duration-200 active:scale-95"
                 title="Generar o balancear diagrama con Asistente IA"
@@ -185,10 +218,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span>Optimizar con IA</span>
               </button>
 
-              {/* Botón Exportar Excel (visible en xl+) */}
+              {/* Botón Exportar Excel (visible en 2xl+, y en menú móvil / Toolbar en pantallas menores) */}
               <button
+                type="button"
                 onClick={onExportExcel}
-                className="hidden xl:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold border border-slate-200/90 dark:border-slate-700 shadow-xs hover:shadow-sm hover:-translate-y-px transition-all duration-200 active:scale-95"
+                className="hidden 2xl:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold border border-slate-200/90 dark:border-slate-700 shadow-xs hover:shadow-sm hover:-translate-y-px transition-all duration-200 active:scale-95"
                 title="Descargar diagrama en Excel (.xlsx)"
               >
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -206,7 +240,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 const found = employees.find((u) => u.id === e.target.value);
                 if (found) onSelectUser(found);
               }}
-              className="bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-0 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-sky-500 font-medium cursor-pointer shadow-xs transition-colors"
+              className="bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-200 border border-slate-200/60 dark:border-0 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-sky-500/20 focus:outline-none font-medium cursor-pointer shadow-xs transition-colors"
             >
               <optgroup label="Gerencia (Super Admin)">
                 {employees
@@ -222,7 +256,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   .filter((e) => e.role === 'OPERATIVO' && e.puesto === 'CHOFER')
                   .map((e) => (
                     <option key={e.id} value={e.id}>
-                      🚍 {e.nombre} {e.apellido} ({e.legajo}) {e.estadoPerfil !== 'APROBADO' ? `[${e.estadoPerfil}]` : ''}
+                      🚍 {e.nombre} {e.apellido} ({e.legajo}){e.estadoPerfil !== 'APROBADO' ? ` [${e.estadoPerfil}]` : ''}
                     </option>
                   ))}
               </optgroup>
@@ -231,7 +265,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   .filter((e) => e.role === 'OPERATIVO' && e.puesto === 'MECANICO')
                   .map((e) => (
                     <option key={e.id} value={e.id}>
-                      🔧 {e.nombre} {e.apellido} ({e.legajo}) {e.estadoPerfil !== 'APROBADO' ? `[${e.estadoPerfil}]` : ''}
+                      🔧 {e.nombre} {e.apellido} ({e.legajo}){e.estadoPerfil !== 'APROBADO' ? ` [${e.estadoPerfil}]` : ''}
                     </option>
                   ))}
               </optgroup>
@@ -240,7 +274,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   .filter((e) => e.role === 'OPERATIVO' && e.puesto === 'INSPECTOR')
                   .map((e) => (
                     <option key={e.id} value={e.id}>
-                      🛡️ {e.nombre} {e.apellido} ({e.legajo})
+                      🛡️ {e.nombre} {e.apellido} ({e.legajo}){e.estadoPerfil !== 'APROBADO' ? ` [${e.estadoPerfil}]` : ''}
                     </option>
                   ))}
               </optgroup>
@@ -249,6 +283,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* CONTROL SEGMENTADO MODO DÍA / MODO NOCHE (Visible SIEMPRE en móvil y desktop) */}
           <div
+            data-tour="theme-switcher"
             className="flex items-center bg-slate-100/95 dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700 p-0.5 sm:p-1 rounded-xl shadow-xs flex-shrink-0"
             role="group"
             aria-label="Selector de tema Día y Noche"
@@ -276,7 +311,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold transition-all duration-200 active:scale-95 ${
                 theme === 'dark'
                   ? 'bg-slate-950 text-sky-400 shadow-sm border border-sky-500/50 ring-1 ring-sky-500/40'
-                  : 'text-slate-500 hover:text-slate-800'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
               title="Activar Modo Noche (Fondo Oscuro para Taller y Noche)"
               aria-pressed={theme === 'dark'}
@@ -286,17 +321,70 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           </div>
 
+          {/* Botón Modo Aprendizaje / Tutorial Interactivo */}
+          {onStartTutorial && (
+            <button
+              type="button"
+              data-tour="tutorial-trigger"
+              onClick={onStartTutorial}
+              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border shadow-xs transition-all duration-150 active:scale-95 flex-shrink-0 ${
+                tutorialCompleted
+                  ? 'bg-white hover:bg-indigo-50/70 dark:bg-slate-800 dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-300 border-indigo-200/90 dark:border-indigo-700/60'
+                  : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500 shadow-indigo-600/20'
+              }`}
+              title={tutorialCompleted ? `Entrenamiento completado (${tutorialXp} XP). Clic para repetir` : 'Abrir Tutorial Guiado'}
+            >
+              <GraduationCap className="w-4 h-4" />
+              <span className="hidden xl:inline">{tutorialCompleted ? 'Tutorial' : 'Entrenar'}</span>
+            </button>
+          )}
+
+          {/* Botón Buscador Global / Command Palette (Ctrl+K) */}
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-100/90 hover:bg-white dark:bg-slate-800/90 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 text-xs font-semibold shadow-xs transition-all active:scale-95 flex-shrink-0"
+              title="Búsqueda Global de Personal, Unidades y Acciones (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              <span className="hidden xl:inline text-slate-500 dark:text-slate-400">Buscar...</span>
+              <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold bg-white dark:bg-slate-900 text-slate-500 rounded border border-slate-200 dark:border-slate-700">
+                Ctrl+K
+              </kbd>
+            </button>
+          )}
+
+          {/* Botón Campana Centro de Notificaciones & Bitácora */}
+          {onOpenNotifications && (
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              className="relative p-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all duration-150 active:scale-95 flex-shrink-0"
+              title={`Centro de Alertas & Bitácora (${totalNotificationsCount} activas)`}
+            >
+              <Bell className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+              {totalNotificationsCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center tabular-nums shadow-xs">
+                  {totalNotificationsCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* Ajustes API Key (Desktop lg+) */}
           <button
+            type="button"
             onClick={onOpenApiKeyModal}
             className="hidden lg:flex p-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all duration-150 active:scale-95 flex-shrink-0"
-            title="Configuración de Gemini API Key"
+            title="Configuración de Claves API (Google Maps & Gemini)"
           >
             <Key className="w-4 h-4 text-amber-500" />
           </button>
 
           {/* Reset Demo Data (Desktop lg+) */}
           <button
+            type="button"
             onClick={onResetData}
             className="hidden lg:flex p-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all duration-150 active:scale-95 flex-shrink-0"
             title="Reiniciar datos iniciales demo"
@@ -306,6 +394,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Botón Menú Móvil (Hamburger para < md) */}
           <button
+            type="button"
+            data-tour="mobile-menu-btn"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="md:hidden flex-shrink-0 p-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 shadow-xs transition-all active:scale-95"
             aria-label="Abrir menú"
@@ -320,6 +410,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         {isSuperAdmin ? (
           <>
             <button
+              type="button"
+              data-tour="tab-matrix"
               onClick={() => onSelectTab('matrix')}
               className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
                 activeTab === 'matrix'
@@ -332,6 +424,26 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             <button
+              type="button"
+              onClick={() => onSelectTab('fleet')}
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+                activeTab === 'fleet'
+                  ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200/90 dark:border-emerald-500/30 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
+              }`}
+            >
+              <Navigation className="w-4 h-4" />
+              <span>Tránsito Google Maps, Relevos & Taller</span>
+              {delayedUnitsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums">
+                  {delayedUnitsCount} demora
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-tour="tab-audit"
               onClick={() => onSelectTab('audit')}
               className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
                 activeTab === 'audit'
@@ -349,6 +461,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             <button
+              type="button"
+              data-tour="tab-requests"
               onClick={() => onSelectTab('requests')}
               className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
                 activeTab === 'requests'
@@ -366,6 +480,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => onSelectTab('staff')}
               className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
                 activeTab === 'staff'
@@ -385,6 +500,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         ) : (
           <>
             <button
+              type="button"
               onClick={() => onSelectTab('portal')}
               className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
                 activeTab === 'portal'
@@ -393,8 +509,27 @@ export const Navbar: React.FC<NavbarProps> = ({
               }`}
             >
               <Calendar className="w-4 h-4" />
-              <span>Mi Calendario de Turnos</span>
+              <span>Mi Dashboard & Licencias</span>
+              {urgentDocsCountForCurrentUser > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold animate-pulse tabular-nums">
+                  {urgentDocsCountForCurrentUser} doc. por renovar
+                </span>
+              )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('fleet')}
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 active:scale-98 ${
+                activeTab === 'fleet'
+                  ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200/90 dark:border-emerald-500/30 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
+              }`}
+            >
+              <Navigation className="w-4 h-4" />
+              <span>Tránsito en Vivo & Taller</span>
+            </button>
+
             <div className="ml-auto text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
               <span>Puesto:</span>
               <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${POSITION_CONFIG[currentUser.puesto].badgeClass}`}>
@@ -438,7 +573,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   .filter((e) => e.role === 'OPERATIVO' && e.puesto === 'CHOFER')
                   .map((e) => (
                     <option key={e.id} value={e.id}>
-                      🚍 {e.nombre} {e.apellido} ({e.legajo})
+                      🚍 {e.nombre} {e.apellido} ({e.legajo}){e.estadoPerfil !== 'APROBADO' ? ` [${e.estadoPerfil}]` : ''}
                     </option>
                   ))}
               </optgroup>
@@ -447,7 +582,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   .filter((e) => e.role === 'OPERATIVO' && e.puesto === 'MECANICO')
                   .map((e) => (
                     <option key={e.id} value={e.id}>
-                      🔧 {e.nombre} {e.apellido} ({e.legajo})
+                      🔧 {e.nombre} {e.apellido} ({e.legajo}){e.estadoPerfil !== 'APROBADO' ? ` [${e.estadoPerfil}]` : ''}
                     </option>
                   ))}
               </optgroup>
@@ -456,7 +591,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   .filter((e) => e.role === 'OPERATIVO' && e.puesto === 'INSPECTOR')
                   .map((e) => (
                     <option key={e.id} value={e.id}>
-                      🛡️ {e.nombre} {e.apellido} ({e.legajo})
+                      🛡️ {e.nombre} {e.apellido} ({e.legajo}){e.estadoPerfil !== 'APROBADO' ? ` [${e.estadoPerfil}]` : ''}
                     </option>
                   ))}
               </optgroup>
@@ -468,6 +603,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span className="text-slate-500 dark:text-slate-400 pl-1">Período:</span>
             <div className="flex items-center gap-1">
               <button
+                type="button"
                 onClick={() => {
                   if (currentMonth === 1) onChangeMonth(currentYear - 1, 12);
                   else onChangeMonth(currentYear, currentMonth - 1);
@@ -480,6 +616,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {MONTH_NAMES[currentMonth - 1]} {currentYear}
               </span>
               <button
+                type="button"
                 onClick={() => {
                   if (currentMonth === 12) onChangeMonth(currentYear + 1, 1);
                   else onChangeMonth(currentYear, currentMonth + 1);
@@ -532,6 +669,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Botón IA Móvil para SuperAdmin */}
           {isSuperAdmin && (
             <button
+              type="button"
+              data-tour="ai-optimizer-trigger"
               onClick={() => {
                 onOpenAIOptimizer();
                 setMobileMenuOpen(false);
@@ -548,6 +687,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             {isSuperAdmin ? (
               <>
                 <button
+                  type="button"
+                  data-tour="tab-matrix"
                   onClick={() => handleTabClick('matrix')}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
                     activeTab === 'matrix'
@@ -562,6 +703,28 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
 
                 <button
+                  type="button"
+                  onClick={() => handleTabClick('fleet')}
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
+                    activeTab === 'fleet'
+                      ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-transparent'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Navigation className="w-4 h-4" />
+                    <span>Tránsito Google Maps, Relevos & Taller</span>
+                  </div>
+                  {delayedUnitsCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums">
+                      {delayedUnitsCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  data-tour="tab-audit"
                   onClick={() => handleTabClick('audit')}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
                     activeTab === 'audit'
@@ -581,6 +744,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
 
                 <button
+                  type="button"
+                  data-tour="tab-requests"
                   onClick={() => handleTabClick('requests')}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
                     activeTab === 'requests'
@@ -600,6 +765,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => handleTabClick('staff')}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
                     activeTab === 'staff'
@@ -613,26 +779,56 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                   {pendingProfilesCount > 0 && (
                     <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold tabular-nums">
-                      {pendingProfilesCount}
+                      {pendingProfilesCount} pend.
                     </span>
                   )}
                 </button>
               </>
             ) : (
-              <button
-                onClick={() => handleTabClick('portal')}
-                className="w-full flex items-center gap-2 p-2.5 rounded-xl text-xs font-semibold bg-sky-50 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-transparent"
-              >
-                <Calendar className="w-4 h-4" />
-                <span>Mi Calendario de Turnos</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleTabClick('portal')}
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold ${
+                    activeTab === 'portal'
+                      ? 'bg-sky-50 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-transparent'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-4 h-4" />
+                    <span>Mi Dashboard & Licencias</span>
+                  </div>
+                  {urgentDocsCountForCurrentUser > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                      {urgentDocsCountForCurrentUser} doc.
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleTabClick('fleet')}
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold ${
+                    activeTab === 'fleet'
+                      ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-transparent'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Navigation className="w-4 h-4" />
+                    <span>Tránsito en Vivo & Taller</span>
+                  </div>
+                </button>
+              </>
             )}
           </div>
 
           {/* Acciones del menú móvil */}
-          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
             {isSuperAdmin && (
               <button
+                type="button"
                 onClick={() => {
                   onExportExcel();
                   setMobileMenuOpen(false);
@@ -645,7 +841,22 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
 
             <div className="flex items-center gap-2 ml-auto">
+              {onStartTutorial && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartTutorial();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold"
+                  title="Tutorial interactivo"
+                >
+                  <GraduationCap className="w-4 h-4" />
+                  <span>Tutorial</span>
+                </button>
+              )}
               <button
+                type="button"
                 onClick={() => {
                   onOpenApiKeyModal();
                   setMobileMenuOpen(false);
@@ -656,6 +867,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Key className="w-4 h-4 text-amber-500" />
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onResetData();
                   setMobileMenuOpen(false);
@@ -669,6 +881,131 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
       )}
+
+      {/* Barra de Navegación Inferior Táctil Fija para Móviles (Mobile Bottom Navigation Bar) */}
+      <nav
+        aria-label="Navegación rápida móvil"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-2 py-1.5 flex items-center justify-around shadow-[0_-4px_16px_rgba(15,23,42,0.06)] no-print"
+      >
+        {isSuperAdmin ? (
+          <>
+            <button
+              type="button"
+              onClick={() => handleTabClick('matrix')}
+              className={`flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+                activeTab === 'matrix'
+                  ? 'text-sky-600 dark:text-sky-400 bg-sky-50/80 dark:bg-sky-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              <span>Turnos</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabClick('fleet')}
+              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+                activeTab === 'fleet'
+                  ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Navigation className="w-4 h-4" />
+              <span>Tránsito</span>
+              {delayedUnitsCount > 0 && (
+                <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-rose-500" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabClick('audit')}
+              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+                activeTab === 'audit'
+                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50/80 dark:bg-rose-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <ShieldAlert className="w-4 h-4" />
+              <span>Auditoría</span>
+              {auditSummary.totalViolations > 0 && (
+                <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-rose-500" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabClick('staff')}
+              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all ${
+                activeTab === 'staff'
+                  ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Personal</span>
+            </button>
+
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                className="flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold text-slate-500 dark:text-slate-400"
+              >
+                <Search className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                <span>Buscar</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => handleTabClick('portal')}
+              className={`relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition-all ${
+                activeTab === 'portal'
+                  ? 'text-sky-600 dark:text-sky-400 bg-sky-50/80 dark:bg-sky-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Calendar className="w-4 h-4" />
+              <span>Mi Portal</span>
+              {urgentDocsCountForCurrentUser > 0 && (
+                <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-rose-500" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabClick('fleet')}
+              className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition-all ${
+                activeTab === 'fleet'
+                  ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Navigation className="w-4 h-4" />
+              <span>Tránsito & Taller</span>
+            </button>
+
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className="relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold text-slate-500 dark:text-slate-400"
+              >
+                <Bell className="w-4 h-4" />
+                <span>Alertas</span>
+                {totalNotificationsCount > 0 && (
+                  <span className="absolute top-0.5 right-3 w-2 h-2 rounded-full bg-rose-500" />
+                )}
+              </button>
+            )}
+          </>
+        )}
+      </nav>
     </header>
   );
 };
+

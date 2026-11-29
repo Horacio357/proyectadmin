@@ -74,6 +74,8 @@ export const LegalAuditPanel: React.FC<LegalAuditPanelProps> = ({
         {auditSummary.totalViolations > 0 && (
           <div className="z-10">
             <button
+              type="button"
+              data-tour="ai-optimizer-trigger"
               onClick={onOpenAIOptimizer}
               className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-sky-600 via-indigo-600 to-emerald-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md shadow-sky-600/20 hover:shadow-lg hover:-translate-y-px transition-all duration-200 active:scale-95"
             >

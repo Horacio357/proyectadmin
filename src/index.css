@@ -163,6 +163,19 @@
   animation: ts-card-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes ts-spotlight-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.9), 0 0 0 6px rgba(14, 165, 233, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 1), 0 0 0 11px rgba(14, 165, 233, 0.12);
+  }
+}
+
+.animate-spotlight-pulse {
+  animation: ts-spotlight-pulse 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-tab-enter,
   .animate-backdrop,
@@ -170,9 +183,20 @@
   .animate-popover,
   .animate-drawer-down,
   .animate-toast-in,
-  .animate-card-in {
+  .animate-card-in,
+  .animate-spotlight-pulse {
     animation-duration: 0.01ms !important;
   }
+}
+
+/* Reserva superior para que los modales nunca queden cubiertos por el HUD del Tutorial */
+body[data-tutorial-active="true"] .ts-modal-backdrop {
+  padding-top: 5.5rem !important;
+  align-items: flex-start !important;
+}
+
+body[data-tutorial-active="true"] .ts-modal-panel {
+  max-height: calc(100dvh - 6.75rem) !important;
 }
 
 /* ==========================================================================
@@ -190,7 +214,8 @@
   input,
   select,
   .no-print,
-  .print-hidden {
+  .print-hidden,
+  [data-tutorial-overlay="true"] {
     display: none !important;
   }
 

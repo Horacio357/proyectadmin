@@ -24,6 +24,22 @@ export interface ShiftDefinition {
   badgeText: string;
 }
 
+export interface EmployeeDocument {
+  id: string;
+  tipo: 'LINTI_D2' | 'PSICOFISICO' | 'CERT_TALLER' | 'CREDENCIAL_INSP';
+  titulo: string;
+  numeroDocumento: string;
+  fechaVencimiento: string; // YYYY-MM-DD
+  renovacionEnTramite?: boolean;
+}
+
+export type DocumentExpiryState = 'VIGENTE' | 'POR_VENCER' | 'VENCIDO';
+
+export interface EvaluatedEmployeeDocument extends EmployeeDocument {
+  estado: DocumentExpiryState;
+  diasRestantes: number;
+}
+
 export interface Employee {
   id: string;
   legajo: string;
@@ -38,6 +54,8 @@ export interface Employee {
   motivoRechazo?: string;
   telefono?: string;
   antiguedadAnios: number;
+  documentacion?: EmployeeDocument[];
+  avatarUrl?: string;
 }
 
 export type MonthlyAssignments = Record<string, Record<number, ShiftCode>>;
@@ -59,7 +77,12 @@ export interface LegalAlert {
   employeeId: string;
   employeeName: string;
   severity: LegalAlertSeverity;
-  ruleCode: 'FRANCOS_MINIMOS' | 'MAX_DIAS_CONSECUTIVOS' | 'DESCANSO_INTERJORNADA' | 'DESCANSO_SEMANAL';
+  ruleCode:
+    | 'FRANCOS_MINIMOS'
+    | 'MAX_DIAS_CONSECUTIVOS'
+    | 'DESCANSO_INTERJORNADA'
+    | 'DESCANSO_SEMANAL'
+    | 'DOCUMENTACION_VENCIDA';
   title: string;
   message: string;
   day?: number;
@@ -114,3 +137,72 @@ export interface SuggestionRequest {
   respuestaAdmin?: string;
   fechaCreacion: string;
 }
+
+export type FleetUnitStatus = 'EN_SERVICIO' | 'CON_DEMORA' | 'EN_TALLER' | 'RESERVA';
+export type TrafficCongestionLevel = 'FLUIDO' | 'MODERADO' | 'CONGESTION_CRITICA';
+
+export interface FleetUnit {
+  id: string;
+  interno: string; // Ej: "Interno #101"
+  patente: string; // Ej: "AF 412 TK"
+  linea: string; // Ej: "Línea 130 • Tafí Viejo x Diagonal"
+  corredor: string; // Ej: "Cabecera Tafí Viejo ↔ Terminal Tucumán"
+  estadoUnidad: FleetUnitStatus;
+  choferTurnoMId?: string;
+  choferTurnoTId?: string;
+  choferTurnoNId?: string;
+  cabeceraRelevo: 'Terminal TUC' | 'Cabecera Tafí Viejo' | 'Control Diagonal Ruta 314';
+  horarioRelevoTeoricoM_T: string; // Ej: "14:00"
+  horarioRelevoTeoricoT_N: string; // Ej: "22:00"
+  lat: number;
+  lng: number;
+  velocidadKmh: number;
+  duracionTeoricaMin: number; // Vuelta completa teórica en minutos
+  duracionTransitoRealMin: number; // Vuelta estimada con tránsito actual
+  demoraMinutos: number; // Desvío respecto al diagrama (+min)
+  nivelCongestion: TrafficCongestionLevel;
+  tramoActual: string; // Ej: "Av. Mate de Luna y Pellegrini"
+  ultimaActualizacion: string;
+}
+
+export type MechanicalSystemType =
+  | 'FRENOS_NEUMATICA'
+  | 'MOTOR_TEMPERATURA'
+  | 'PUERTAS_ACCESO'
+  | 'TREN_DELANTERO_NEUMATICOS'
+  | 'ELECTRICO_AIRE';
+
+export type IncidentPriority = 'CRITICA_PARADA' | 'ALTA_FIN_VUELTA' | 'PREVENTIVA';
+export type IncidentStatus = 'ABIERTA' | 'EN_REPARACION' | 'RESUELTA';
+
+export interface MechanicalIncident {
+  id: string;
+  unitId: string;
+  interno: string;
+  patente: string;
+  reportadoPorId: string;
+  reportadoPorNombre: string;
+  mecanicoAsignadoId?: string;
+  mecanicoAsignadoNombre?: string;
+  sistema: MechanicalSystemType;
+  prioridad: IncidentPriority;
+  descripcion: string;
+  estado: IncidentStatus;
+  fechaReporte: string;
+  fechaResolucion?: string;
+  notasMecanico?: string;
+}
+
+export interface EmergencyReplacementCandidate {
+  employee: Employee;
+  currentShiftOnDay: ShiftCode;
+  totalHorasMes: number;
+  totalFrancosMes: number;
+  francosRequeridos: number;
+  restHoursBefore: number;
+  restHoursAfter: number;
+  consecutiveDaysIfAssigned: number;
+  assignedUnitInterno?: string;
+  hasExpiredDocs: boolean;
+}
+

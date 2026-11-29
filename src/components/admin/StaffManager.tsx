@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Users,
   UserPlus,
@@ -17,9 +17,13 @@ import {
   AlertCircle,
   RotateCcw,
   FileCheck2,
+  Upload,
+  Camera,
 } from 'lucide-react';
 import { Employee, JobPosition, ProfileStatus } from '../../types';
 import { POSITION_CONFIG } from '../../data/constants';
+import { getEmployeeDocumentSummary } from '../../services/legalEngine';
+import { processAvatarFile } from '../../services/avatarHelper';
 
 interface StaffManagerProps {
   employees: Employee[];
@@ -27,6 +31,7 @@ interface StaffManagerProps {
   onAddEmployee: (newEmp: Employee) => void;
   onApproveProfile?: (employeeId: string) => void;
   onDenyProfile?: (employeeId: string, reason: string) => void;
+  onOpenBulkImport?: () => void;
 }
 
 export const StaffManager: React.FC<StaffManagerProps> = ({
@@ -35,11 +40,33 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
   onAddEmployee,
   onApproveProfile,
   onDenyProfile,
+  onOpenBulkImport,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedPuesto, setSelectedPuesto] = useState<JobPosition | 'TODOS'>('TODOS');
   const [profileTab, setProfileTab] = useState<'APROBADOS' | 'PENDIENTES' | 'DENEGADOS'>('APROBADOS');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [uploadingForEmpId, setUploadingForEmpId] = useState<string | null>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleCardAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !uploadingForEmpId) return;
+    const targetEmp = employees.find((emp) => emp.id === uploadingForEmpId);
+    if (!targetEmp) return;
+    try {
+      const dataUrl = await processAvatarFile(file);
+      onUpdateEmployee({
+        ...targetEmp,
+        avatarUrl: dataUrl,
+      });
+    } catch (err) {
+      console.error('Error al subir foto:', err);
+    } finally {
+      setUploadingForEmpId(null);
+      if (avatarFileInputRef.current) avatarFileInputRef.current.value = '';
+    }
+  };
 
   // Modal para denegar perfil
   const [denyingEmployee, setDenyingEmployee] = useState<Employee | null>(null);
@@ -53,6 +80,7 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
   const [newPreferencia, setNewPreferencia] = useState<'M' | 'T' | 'N' | 'ROTATIVO'>('M');
   const [newTelefono, setNewTelefono] = useState('');
   const [newCrearComo, setNewCrearComo] = useState<ProfileStatus>('APROBADO');
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Separación por estado de perfil
   const approvedEmployees = employees.filter(
@@ -118,28 +146,46 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
     setDenyingEmployee(null);
   };
 
+  const sanitizeEmailPart = (val: string) =>
+    val
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '.')
+      .replace(/^\.+|\.+$/g, '');
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNombre || !newApellido || !newLegajo) return;
+    const cleanNombre = newNombre.trim();
+    const cleanApellido = newApellido.trim();
+    const normalizedLegajo = newLegajo.toUpperCase().trim();
+
+    if (!cleanNombre || !cleanApellido || !normalizedLegajo) return;
+
+    if (employees.some((emp) => emp.legajo.toUpperCase().trim() === normalizedLegajo)) {
+      setFormError(`Ya existe un trabajador con el legajo ${normalizedLegajo}.`);
+      return;
+    }
 
     const isDirectApproved = newCrearComo === 'APROBADO';
 
     const newEmp: Employee = {
       id: `emp-new-${Date.now()}`,
-      legajo: newLegajo.toUpperCase().trim(),
-      nombre: newNombre.trim(),
-      apellido: newApellido.trim(),
-      email: `${newNombre.toLowerCase()}.${newApellido.toLowerCase()}@transporte-tucuman.com.ar`,
+      legajo: normalizedLegajo,
+      nombre: cleanNombre,
+      apellido: cleanApellido,
+      email: `${sanitizeEmailPart(cleanNombre)}.${sanitizeEmailPart(cleanApellido)}@transporte-tucuman.com.ar`,
       role: 'OPERATIVO',
       puesto: newPuesto,
       preferenciaTurno: newPreferencia,
       activo: isDirectApproved,
       estadoPerfil: newCrearComo,
-      telefono: newTelefono || '381-455-1234',
+      telefono: newTelefono.trim() || '381-455-1234',
       antiguedadAnios: 0,
     };
 
     onAddEmployee(newEmp);
+    setFormError(null);
     setShowAddModal(false);
     setNewNombre('');
     setNewApellido('');
@@ -149,6 +195,15 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
+      {/* Input oculto para subir foto de perfil desde cualquier tarjeta */}
+      <input
+        ref={avatarFileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleCardAvatarFileChange}
+        className="hidden"
+      />
+
       {/* Cabecera y Acciones */}
       <div className="bg-gradient-to-br from-white via-white to-indigo-50/50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -159,17 +214,33 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
             <span>Gestión y Homologación de Personal</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-            Validación gerencial de postulantes y administración de choferes, mecánicos e inspectores
+            Validación gerencial de postulantes, fotos de perfil e importación masiva desde Excel o CSV
           </p>
         </div>
 
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white text-xs font-bold shadow-md shadow-sky-600/20 hover:shadow-lg hover:-translate-y-px transition-all duration-200 active:scale-95 self-start sm:self-auto"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Registrar Personal</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {onOpenBulkImport && (
+            <button
+              type="button"
+              onClick={onOpenBulkImport}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 hover:shadow-lg hover:-translate-y-px transition-all duration-200 active:scale-95"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Importar Excel / CSV</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => {
+              setFormError(null);
+              setShowAddModal(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white text-xs font-bold shadow-md shadow-sky-600/20 hover:shadow-lg hover:-translate-y-px transition-all duration-200 active:scale-95"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Registrar Personal</span>
+          </button>
+        </div>
       </div>
 
       {/* Selector de Pestañas de Homologación de Perfiles */}
@@ -179,7 +250,7 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
           className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all duration-200 active:scale-95 tabular-nums ${
             profileTab === 'APROBADOS'
               ? 'bg-sky-600 text-white shadow-sm shadow-sky-600/20'
-              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200/90 dark:border-slate-800 hover:text-slate-900 hover:shadow-xs'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200/90 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:shadow-xs'
           }`}
         >
           <CheckCircle2 className="w-4 h-4" />
@@ -209,7 +280,7 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
           className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all duration-200 active:scale-95 tabular-nums ${
             profileTab === 'DENEGADOS'
               ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/20'
-              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200/90 dark:border-slate-800 hover:text-slate-900 hover:shadow-xs'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200/90 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:shadow-xs'
           }`}
         >
           <XCircle className="w-4 h-4" />
@@ -224,7 +295,9 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
           <button
             onClick={() => setSelectedPuesto('TODOS')}
             className={`px-3 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 whitespace-nowrap ${
-              selectedPuesto === 'TODOS' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-900'
+              selectedPuesto === 'TODOS'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Todos
@@ -232,7 +305,9 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
           <button
             onClick={() => setSelectedPuesto('CHOFER')}
             className={`px-3 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 whitespace-nowrap ${
-              selectedPuesto === 'CHOFER' ? 'bg-sky-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-900'
+              selectedPuesto === 'CHOFER'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Choferes
@@ -240,7 +315,9 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
           <button
             onClick={() => setSelectedPuesto('MECANICO')}
             className={`px-3 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 whitespace-nowrap ${
-              selectedPuesto === 'MECANICO' ? 'bg-amber-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-900'
+              selectedPuesto === 'MECANICO'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Mecánicos
@@ -248,7 +325,9 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
           <button
             onClick={() => setSelectedPuesto('INSPECTOR')}
             className={`px-3 py-1.5 rounded-lg font-semibold transition-all duration-200 active:scale-95 whitespace-nowrap ${
-              selectedPuesto === 'INSPECTOR' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-900'
+              selectedPuesto === 'INSPECTOR'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Inspectores
@@ -310,19 +389,40 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                       </div>
                     </div>
 
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm ${
-                        emp.puesto === 'CHOFER'
-                          ? 'bg-gradient-to-br from-sky-500 to-blue-600'
-                          : emp.puesto === 'MECANICO'
-                          ? 'bg-gradient-to-br from-amber-500 to-orange-600'
-                          : 'bg-gradient-to-br from-emerald-500 to-teal-600'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadingForEmpId(emp.id);
+                        avatarFileInputRef.current?.click();
+                      }}
+                      title="Subir o cambiar foto de perfil de este trabajador"
+                      className="relative group shrink-0"
                     >
-                      {emp.puesto === 'CHOFER' && <Bus className="w-4 h-4" />}
-                      {emp.puesto === 'MECANICO' && <Wrench className="w-4 h-4" />}
-                      {emp.puesto === 'INSPECTOR' && <ShieldCheck className="w-4 h-4" />}
-                    </div>
+                      {emp.avatarUrl ? (
+                        <img
+                          src={emp.avatarUrl}
+                          alt={`${emp.nombre} ${emp.apellido}`}
+                          className="w-11 h-11 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shadow-sm"
+                        />
+                      ) : (
+                        <div
+                          className={`w-11 h-11 rounded-xl flex items-center justify-center text-white shadow-sm ${
+                            emp.puesto === 'CHOFER'
+                              ? 'bg-gradient-to-br from-sky-500 to-blue-600'
+                              : emp.puesto === 'MECANICO'
+                              ? 'bg-gradient-to-br from-amber-500 to-orange-600'
+                              : 'bg-gradient-to-br from-emerald-500 to-teal-600'
+                          }`}
+                        >
+                          {emp.puesto === 'CHOFER' && <Bus className="w-4 h-4" />}
+                          {emp.puesto === 'MECANICO' && <Wrench className="w-4 h-4" />}
+                          {emp.puesto === 'INSPECTOR' && <ShieldCheck className="w-4 h-4" />}
+                        </div>
+                      )}
+                      <span className="absolute -bottom-1 -right-1 p-1 rounded-lg bg-slate-900 text-white border border-white dark:border-slate-900 shadow-xs">
+                        <Camera className="w-2.5 h-2.5" />
+                      </span>
+                    </button>
                   </div>
 
                   {/* Estado de Perfil */}
@@ -341,8 +441,68 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                     )}
                   </div>
 
-                  {/* Detalles y Preferencia de Turno */}
-                  <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300 pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
+                  {/* Detalles, Documentación Habilitante y Preferencia de Turno */}
+                  <div className="space-y-2.5 text-xs text-slate-700 dark:text-slate-300 pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
+                    {/* Sección de Documentación y Licencias (Chofer, Mecánico, Inspector) */}
+                    {(() => {
+                      const docSummary = getEmployeeDocumentSummary(emp);
+                      return (
+                        <div className="space-y-1.5 pb-2 border-b border-slate-100 dark:border-slate-800/60">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-bold text-slate-600 dark:text-slate-400 flex items-center gap-1">
+                              <FileCheck2 className="w-3.5 h-3.5 text-indigo-500" />
+                              <span>Habilitaciones & Licencias:</span>
+                            </span>
+                            {docSummary.worstState !== 'VIGENTE' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const renewedDocs = (emp.documentacion || []).map((d) => ({
+                                    ...d,
+                                    fechaVencimiento: '2027-11-27',
+                                    renovacionEnTramite: false,
+                                  }));
+                                  onUpdateEmployee({
+                                    ...emp,
+                                    documentacion: renewedDocs,
+                                  });
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-bold transition-all active:scale-95"
+                                title="Registrar renovación anual de documentación"
+                              >
+                                Renovar +1 Año
+                              </button>
+                            )}
+                          </div>
+                          {docSummary.evaluated.map((doc) => (
+                            <div
+                              key={doc.id}
+                              className="flex items-center justify-between gap-2 text-[11px] bg-slate-50/90 dark:bg-slate-950/60 px-2.5 py-1.5 rounded-xl border border-slate-200/70 dark:border-slate-800"
+                            >
+                              <span className="truncate font-medium text-slate-700 dark:text-slate-300">
+                                {doc.titulo}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold shrink-0 tabular-nums ${
+                                  doc.estado === 'VENCIDO'
+                                    ? 'bg-rose-600 text-white'
+                                    : doc.estado === 'POR_VENCER'
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {doc.estado === 'VENCIDO'
+                                  ? `VENCIDA (${doc.fechaVencimiento})`
+                                  : doc.estado === 'POR_VENCER'
+                                  ? `VENCE EN ${doc.diasRestantes}D`
+                                  : `AL DÍA (${doc.fechaVencimiento})`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+
                     <div className="flex items-center justify-between">
                       <span className="text-slate-500 flex items-center gap-1.5">
                         <Clock className="w-3.5 h-3.5 text-slate-400" />
@@ -422,14 +582,19 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
 
       {/* Modal para Denegar / Inhabilitar Perfil */}
       {denyingEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-sm animate-backdrop">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-3xl w-full max-w-md shadow-2xl p-6 animate-modal-panel">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="ts-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-sm animate-backdrop"
+        >
+          <div className="ts-modal-panel bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-3xl w-full max-w-md max-h-[92dvh] overflow-y-auto shadow-2xl p-6 animate-modal-panel">
             <div className="flex items-center justify-between mb-4 border-b border-slate-200/80 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2">
                 <XCircle className="w-5 h-5" />
                 <span>Denegar / Suspender Perfil</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setDenyingEmployee(null)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
@@ -455,7 +620,7 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                   rows={3}
                   value={denyReason}
                   onChange={(e) => setDenyReason(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-slate-900 dark:text-white focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 focus:outline-none transition-all"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-950 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 focus:outline-none transition-all"
                   placeholder="Ej: Falta homologación de antecedentes o examen médico..."
                 />
               </div>
@@ -482,14 +647,19 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
 
       {/* Modal Registrar Nuevo Empleado */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-sm animate-backdrop">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-3xl w-full max-w-md shadow-2xl p-6 animate-modal-panel">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="ts-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-sm animate-backdrop"
+        >
+          <div className="ts-modal-panel bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-3xl w-full max-w-md max-h-[92dvh] overflow-y-auto shadow-2xl p-6 animate-modal-panel">
             <div className="flex items-center justify-between mb-4 border-b border-slate-200/80 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-sky-600 dark:text-sky-400" />
                 <span>Alta y Registro de Personal</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setShowAddModal(false)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
@@ -498,6 +668,13 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
             </div>
 
             <form onSubmit={handleCreate} className="space-y-3.5 text-xs">
+              {formError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">Nombre:</label>
@@ -505,8 +682,11 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                     type="text"
                     required
                     value={newNombre}
-                    onChange={(e) => setNewNombre(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:bg-white focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
+                    onChange={(e) => {
+                      setNewNombre(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-950 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
                     placeholder="Lucas"
                   />
                 </div>
@@ -516,8 +696,11 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                     type="text"
                     required
                     value={newApellido}
-                    onChange={(e) => setNewApellido(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:bg-white focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
+                    onChange={(e) => {
+                      setNewApellido(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-950 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
                     placeholder="Ceballos"
                   />
                 </div>
@@ -530,8 +713,11 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                     type="text"
                     required
                     value={newLegajo}
-                    onChange={(e) => setNewLegajo(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white font-mono uppercase focus:bg-white focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
+                    onChange={(e) => {
+                      setNewLegajo(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white font-mono uppercase focus:bg-white dark:focus:bg-slate-950 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
                     placeholder="CH-120"
                   />
                 </div>
@@ -540,7 +726,7 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                   <select
                     value={newPuesto}
                     onChange={(e) => setNewPuesto(e.target.value as JobPosition)}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:ring-1 focus:ring-sky-500 font-medium"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-950 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none font-medium transition-all"
                   >
                     <option value="CHOFER">Chofer (Línea)</option>
                     <option value="MECANICO">Mecánico (Taller)</option>
@@ -555,7 +741,7 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                   <select
                     value={newPreferencia}
                     onChange={(e) => setNewPreferencia(e.target.value as any)}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:ring-1 focus:ring-sky-500 font-medium"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-950 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none font-medium transition-all"
                   >
                     <option value="M">Mañana (06:00 - 14:00)</option>
                     <option value="T">Tarde (14:00 - 22:00)</option>
@@ -569,7 +755,7 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                     type="text"
                     value={newTelefono}
                     onChange={(e) => setNewTelefono(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white font-mono focus:bg-white focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-slate-900 dark:text-white font-mono focus:bg-white dark:focus:bg-slate-950 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400 focus:outline-none transition-all"
                     placeholder="381-455-9988"
                   />
                 </div>
