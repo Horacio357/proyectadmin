@@ -1,0 +1,485 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model — TurnoSmart Enterprise
+    // ===============================================================
+    //
+    // Collection: employees
+    // Document ID: {employeeId} (typically Firebase Auth UID or employee doc ID)
+    // Fields:
+    //   - id: string (required, 1..64 chars, immutable)
+    //   - uid: string (optional, 1..128 chars, immutable for non-admins) - linked Firebase Auth UID
+    //   - legajo: string (required, 1..32 chars, immutable for non-admins)
+    //   - nombre: string (required, 1..80 chars)
+    //   - apellido: string (required, 1..80 chars)
+    //   - email: string (required, valid email, <= 160 chars, immutable for non-admins)
+    //   - role: string (required, 'SUPER_ADMIN' | 'OPERATIVO', immutable for non-admins)
+    //   - puesto: string (required, 'CHOFER' | 'MECANICO' | 'INSPECTOR' | 'GERENCIA', immutable for non-admins)
+    //   - preferenciaTurno: string (optional, 'M' | 'T' | 'N' | 'ROTATIVO')
+    //   - activo: bool (required, immutable for non-admins)
+    //   - estadoPerfil: string (required, 'APROBADO' | 'PENDIENTE' | 'DENEGADO', immutable for non-admins)
+    //   - motivoRechazo: string (optional, <= 500 chars)
+    //   - telefono: string (optional, <= 30 chars) - self-editable by owner
+    //   - antiguedadAnios: number (optional, >= 0 && <= 70)
+    //   - documentacion: list (optional, <= 20 items)
+    //   - avatarUrl: string (optional, valid URL or empty, <= 2048 chars) - self-editable by owner
+    //
+    // Collection: rosters
+    // Document ID: {rosterId} (e.g., "2026_11")
+    // Fields:
+    //   - id: string (required, 1..64 chars)
+    //   - anio: int (required, 2020..2100)
+    //   - mes: int (required, 1..12)
+    //   - nombre: string (required, 1..120 chars)
+    //   - estado: string (required, 'BORRADOR' | 'OPTIMIZADO_IA' | 'PUBLICADO')
+    //   - asignaciones: map (required, <= 500 entries)
+    //   - confirmacionesLectura: map (optional, <= 500 entries; operational users may only write their own key)
+    //   - updatedAt: string or timestamp (required)
+    //
+    // Collection: fleetUnits
+    // Document ID: {unitId}
+    // Fields:
+    //   - id, interno, patente, linea, corredor, estadoUnidad, cabeceraRelevo,
+    //     horarioRelevoTeoricoM_T, horarioRelevoTeoricoT_N, lat, lng, velocidadKmh,
+    //     duracionTeoricaMin, duracionTransitoRealMin, demoraMinutos, nivelCongestion,
+    //     tramoActual, ultimaActualizacion, choferTurnoMId, choferTurnoTId, choferTurnoNId
+    //
+    // Collection: incidents
+    // Document ID: {incidentId}
+    // Fields:
+    //   - id, unitId, interno, patente, reportadoPorId (immutable), reportadoPorNombre (immutable),
+    //     sistema, prioridad, descripcion, estado ('ABIERTA' | 'EN_REPARACION' | 'RESUELTA'),
+    //     fechaReporte (immutable), mecanicoAsignadoId, mecanicoAsignadoNombre,
+    //     notasMecanico, fechaResolucion
+    //
+    // Collection: suggestions
+    // Document ID: {suggestionId}
+    // Fields:
+    //   - id, usuarioId (immutable), usuarioNombre (immutable), puesto, dia, mes, anio,
+    //     tipo, turnoActual, turnoDeseado, companeroId, companeroNombre, companeroTurnoActual,
+    //     motivo, estado ('PENDIENTE' | 'APROBADA' | 'RECHAZADA' | 'APROBADO' | 'RECHAZADO'),
+    //     respuestaAdmin, fechaCreacion (immutable)
+    //
+    // Collection: activityLog
+    // Document ID: {logId}
+    // Fields:
+    //   - id: string (required, 1..64 chars)
+    //   - message: string (required, 1..1000 chars)
+    //   - timestamp: string or timestamp (required)
+    //   - actorId: string (optional, <= 128 chars)
+    //
+    // Collection: telegramAuthorizedChats
+    // Document ID: {chatId}
+    // Fields:
+    //   - chatId: string (required, 1..64 chars)
+    //   - label: string (optional, <= 120 chars)
+    //   - authorizedBy: string (optional, <= 128 chars)
+    //   - active: bool (required)
+    //   - createdAt: string or timestamp (optional)
+    //
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasClaimEmployeeId(targetId) {
+      return isSignedIn() &&
+        'employeeId' in request.auth.token &&
+        request.auth.token.employeeId is string &&
+        request.auth.token.employeeId == targetId;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        ('role' in request.auth.token && request.auth.token.role == 'SUPER_ADMIN') ||
+        (
+          exists(/databases/$(database)/documents/employees/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.role == 'SUPER_ADMIN'
+        )
+      );
+    }
+
+    function isMechanic() {
+      return isSignedIn() && (
+        ('puesto' in request.auth.token && request.auth.token.puesto == 'MECANICO') ||
+        (
+          exists(/databases/$(database)/documents/employees/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.puesto == 'MECANICO' &&
+          get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.activo == true
+        )
+      );
+    }
+
+    function isEmployeeDocOwner(employeeId) {
+      return isSignedIn() && (
+        employeeId == request.auth.uid ||
+        ('uid' in resource.data && resource.data.uid is string && resource.data.uid == request.auth.uid) ||
+        hasClaimEmployeeId(employeeId)
+      );
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 160 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrlOrEmpty(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url == '' || url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp || (val is string && val.size() >= 8 && val.size() <= 64);
+    }
+
+    function isValidShiftCode(code) {
+      return code in ['M', 'T', 'N', 'F', 'V', 'L'];
+    }
+
+    function isValidPuesto(puesto) {
+      return puesto in ['CHOFER', 'MECANICO', 'INSPECTOR', 'GERENCIA'];
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidEmployee(data) {
+      return hasOnlyAllowedFields([
+          'id', 'uid', 'legajo', 'nombre', 'apellido', 'email', 'role', 'puesto',
+          'preferenciaTurno', 'activo', 'estadoPerfil', 'motivoRechazo',
+          'telefono', 'antiguedadAnios', 'documentacion', 'avatarUrl'
+        ]) &&
+        hasRequiredFields(['id', 'legajo', 'nombre', 'apellido', 'email', 'role', 'puesto', 'activo', 'estadoPerfil']) &&
+        validString(data.id, 1, 64) &&
+        isValidOptionalString(data, 'uid', 1, 128) &&
+        validString(data.legajo, 1, 32) &&
+        validString(data.nombre, 1, 80) &&
+        validString(data.apellido, 1, 80) &&
+        isValidEmail(data.email) &&
+        data.role in ['SUPER_ADMIN', 'OPERATIVO'] &&
+        isValidPuesto(data.puesto) &&
+        (!('preferenciaTurno' in data) || data.preferenciaTurno in ['M', 'T', 'N', 'ROTATIVO']) &&
+        data.activo is bool &&
+        data.estadoPerfil in ['APROBADO', 'PENDIENTE', 'DENEGADO'] &&
+        isValidOptionalString(data, 'motivoRechazo', 0, 500) &&
+        isValidOptionalString(data, 'telefono', 0, 30) &&
+        (!('antiguedadAnios' in data) || (data.antiguedadAnios is number && data.antiguedadAnios >= 0 && data.antiguedadAnios <= 70)) &&
+        (!('documentacion' in data) || (data.documentacion is list && data.documentacion.size() <= 20)) &&
+        (!('avatarUrl' in data) || isValidUrlOrEmpty(data.avatarUrl));
+    }
+
+    function isValidRoster(data) {
+      return hasOnlyAllowedFields([
+          'id', 'anio', 'mes', 'nombre', 'estado', 'asignaciones', 'confirmacionesLectura', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['id', 'anio', 'mes', 'nombre', 'estado', 'asignaciones', 'updatedAt']) &&
+        validString(data.id, 1, 64) &&
+        data.anio is int && data.anio >= 2020 && data.anio <= 2100 &&
+        data.mes is int && data.mes >= 1 && data.mes <= 12 &&
+        validString(data.nombre, 1, 120) &&
+        data.estado in ['BORRADOR', 'OPTIMIZADO_IA', 'PUBLICADO'] &&
+        data.asignaciones is map && data.asignaciones.size() <= 500 &&
+        (!('confirmacionesLectura' in data) || (data.confirmacionesLectura is map && data.confirmacionesLectura.size() <= 500)) &&
+        isValidDateOrTimestamp(data.updatedAt);
+    }
+
+    function isValidRosterReadConfirmation() {
+      let onlyConfirmationsChanged =
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmacionesLectura']);
+      let newMap = request.resource.data.confirmacionesLectura;
+      let hadMap = 'confirmacionesLectura' in resource.data && resource.data.confirmacionesLectura is map;
+      let changedKeys = hadMap
+        ? newMap.diff(resource.data.confirmacionesLectura).affectedKeys()
+        : newMap.keys();
+      let isOwnKey =
+        changedKeys.hasOnly([request.auth.uid]) ||
+        (
+          'employeeId' in request.auth.token &&
+          request.auth.token.employeeId is string &&
+          changedKeys.hasOnly([request.auth.token.employeeId])
+        );
+      let ownKeyValueValid =
+        (request.auth.uid in newMap && isValidDateOrTimestamp(newMap[request.auth.uid])) ||
+        (
+          'employeeId' in request.auth.token &&
+          request.auth.token.employeeId is string &&
+          request.auth.token.employeeId in newMap &&
+          isValidDateOrTimestamp(newMap[request.auth.token.employeeId])
+        );
+      return onlyConfirmationsChanged &&
+        newMap is map &&
+        changedKeys.size() == 1 &&
+        isOwnKey &&
+        ownKeyValueValid;
+    }
+
+    function isValidFleetUnit(data) {
+      return hasOnlyAllowedFields([
+          'id', 'interno', 'patente', 'linea', 'corredor', 'estadoUnidad',
+          'choferTurnoMId', 'choferTurnoTId', 'choferTurnoNId',
+          'cabeceraRelevo', 'horarioRelevoTeoricoM_T', 'horarioRelevoTeoricoT_N',
+          'lat', 'lng', 'velocidadKmh', 'duracionTeoricaMin', 'duracionTransitoRealMin',
+          'demoraMinutos', 'nivelCongestion', 'tramoActual', 'ultimaActualizacion'
+        ]) &&
+        hasRequiredFields([
+          'id', 'interno', 'patente', 'linea', 'corredor', 'estadoUnidad',
+          'cabeceraRelevo', 'horarioRelevoTeoricoM_T', 'horarioRelevoTeoricoT_N',
+          'lat', 'lng', 'velocidadKmh', 'duracionTeoricaMin', 'duracionTransitoRealMin',
+          'demoraMinutos', 'nivelCongestion', 'tramoActual', 'ultimaActualizacion'
+        ]) &&
+        validString(data.id, 1, 64) &&
+        validString(data.interno, 1, 64) &&
+        validString(data.patente, 1, 32) &&
+        validString(data.linea, 1, 120) &&
+        validString(data.corredor, 1, 160) &&
+        data.estadoUnidad in ['EN_SERVICIO', 'CON_DEMORA', 'EN_TALLER', 'RESERVA'] &&
+        isValidOptionalString(data, 'choferTurnoMId', 0, 64) &&
+        isValidOptionalString(data, 'choferTurnoTId', 0, 64) &&
+        isValidOptionalString(data, 'choferTurnoNId', 0, 64) &&
+        data.cabeceraRelevo in ['Terminal TUC', 'Cabecera Tafí Viejo', 'Control Diagonal Ruta 314'] &&
+        validString(data.horarioRelevoTeoricoM_T, 1, 16) &&
+        validString(data.horarioRelevoTeoricoT_N, 1, 16) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.velocidadKmh is number && data.velocidadKmh >= 0 && data.velocidadKmh <= 200 &&
+        data.duracionTeoricaMin is number && data.duracionTeoricaMin >= 0 && data.duracionTeoricaMin <= 1440 &&
+        data.duracionTransitoRealMin is number && data.duracionTransitoRealMin >= 0 && data.duracionTransitoRealMin <= 1440 &&
+        data.demoraMinutos is number && data.demoraMinutos >= -120 && data.demoraMinutos <= 1440 &&
+        data.nivelCongestion in ['FLUIDO', 'MODERADO', 'CONGESTION_CRITICA'] &&
+        validString(data.tramoActual, 1, 200) &&
+        isValidDateOrTimestamp(data.ultimaActualizacion);
+    }
+
+    function isValidIncident(data) {
+      return hasOnlyAllowedFields([
+          'id', 'unitId', 'interno', 'patente', 'reportadoPorId', 'reportadoPorNombre',
+          'mecanicoAsignadoId', 'mecanicoAsignadoNombre', 'sistema', 'prioridad',
+          'descripcion', 'estado', 'fechaReporte', 'fechaResolucion', 'notasMecanico'
+        ]) &&
+        hasRequiredFields([
+          'id', 'unitId', 'interno', 'patente', 'reportadoPorId', 'reportadoPorNombre',
+          'sistema', 'prioridad', 'descripcion', 'estado', 'fechaReporte'
+        ]) &&
+        validString(data.id, 1, 64) &&
+        validString(data.unitId, 1, 64) &&
+        validString(data.interno, 1, 64) &&
+        validString(data.patente, 1, 32) &&
+        validString(data.reportadoPorId, 1, 128) &&
+        validString(data.reportadoPorNombre, 1, 120) &&
+        isValidOptionalString(data, 'mecanicoAsignadoId', 0, 128) &&
+        isValidOptionalString(data, 'mecanicoAsignadoNombre', 0, 120) &&
+        data.sistema in [
+          'FRENOS_NEUMATICA', 'MOTOR_TEMPERATURA', 'PUERTAS_ACCESO',
+          'TREN_DELANTERO_NEUMATICOS', 'ELECTRICO_AIRE'
+        ] &&
+        data.prioridad in ['CRITICA_PARADA', 'ALTA_FIN_VUELTA', 'PREVENTIVA'] &&
+        validString(data.descripcion, 1, 1000) &&
+        data.estado in ['ABIERTA', 'EN_REPARACION', 'RESUELTA'] &&
+        isValidDateOrTimestamp(data.fechaReporte) &&
+        (!('fechaResolucion' in data) || isValidDateOrTimestamp(data.fechaResolucion)) &&
+        isValidOptionalString(data, 'notasMecanico', 0, 1000);
+    }
+
+    function isValidIncidentStateTransition() {
+      let prev = resource.data.estado;
+      let next = request.resource.data.estado;
+      return (prev == 'ABIERTA' && next in ['ABIERTA', 'EN_REPARACION', 'RESUELTA']) ||
+        (prev == 'EN_REPARACION' && next in ['EN_REPARACION', 'RESUELTA']) ||
+        (prev == 'RESUELTA' && next == 'RESUELTA');
+    }
+
+    function isValidSuggestion(data) {
+      return hasOnlyAllowedFields([
+          'id', 'usuarioId', 'usuarioNombre', 'puesto', 'dia', 'mes', 'anio',
+          'tipo', 'turnoActual', 'turnoDeseado', 'companeroId', 'companeroNombre',
+          'companeroTurnoActual', 'motivo', 'estado', 'respuestaAdmin', 'fechaCreacion'
+        ]) &&
+        hasRequiredFields([
+          'id', 'usuarioId', 'usuarioNombre', 'puesto', 'dia', 'mes', 'anio',
+          'tipo', 'turnoActual', 'motivo', 'estado', 'fechaCreacion'
+        ]) &&
+        validString(data.id, 1, 64) &&
+        validString(data.usuarioId, 1, 128) &&
+        validString(data.usuarioNombre, 1, 120) &&
+        isValidPuesto(data.puesto) &&
+        data.dia is int && data.dia >= 1 && data.dia <= 31 &&
+        data.mes is int && data.mes >= 1 && data.mes <= 12 &&
+        data.anio is int && data.anio >= 2020 && data.anio <= 2100 &&
+        data.tipo in ['CAMBIO_TURNO', 'PEDIDO_FRANCO', 'PERMUTA_1_A_1', 'OBSERVACION'] &&
+        isValidShiftCode(data.turnoActual) &&
+        (!('turnoDeseado' in data) || isValidShiftCode(data.turnoDeseado)) &&
+        isValidOptionalString(data, 'companeroId', 0, 128) &&
+        isValidOptionalString(data, 'companeroNombre', 0, 120) &&
+        (!('companeroTurnoActual' in data) || isValidShiftCode(data.companeroTurnoActual)) &&
+        validString(data.motivo, 1, 1000) &&
+        data.estado in ['PENDIENTE', 'APROBADA', 'RECHAZADA', 'APROBADO', 'RECHAZADO'] &&
+        isValidOptionalString(data, 'respuestaAdmin', 0, 1000) &&
+        isValidDateOrTimestamp(data.fechaCreacion);
+    }
+
+    function isValidActivityLog(data) {
+      return hasOnlyAllowedFields(['id', 'message', 'timestamp', 'actorId']) &&
+        hasRequiredFields(['id', 'message', 'timestamp']) &&
+        validString(data.id, 1, 64) &&
+        validString(data.message, 1, 1000) &&
+        isValidDateOrTimestamp(data.timestamp) &&
+        isValidOptionalString(data, 'actorId', 0, 128);
+    }
+
+    function isValidTelegramChat(data) {
+      return hasOnlyAllowedFields(['chatId', 'label', 'authorizedBy', 'active', 'createdAt']) &&
+        hasRequiredFields(['chatId', 'active']) &&
+        validString(data.chatId, 1, 64) &&
+        isValidOptionalString(data, 'label', 0, 120) &&
+        isValidOptionalString(data, 'authorizedBy', 0, 128) &&
+        data.active is bool &&
+        (!('createdAt' in data) || isValidDateOrTimestamp(data.createdAt));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Employees (colleague lookup for authenticated users; admin full control;
+    //    operational employees may only update their own avatarUrl and telefono).
+    match /employees/{employeeId} {
+      allow read: if isSignedIn();
+      allow create: if isSuperAdmin() && isValidEmployee(request.resource.data);
+      allow update: if isValidEmployee(request.resource.data) && (
+        isSuperAdmin() ||
+        (
+          isEmployeeDocOwner(employeeId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['avatarUrl', 'telefono']) &&
+          areImmutableFieldsUnchanged(['id', 'uid', 'legajo', 'email', 'role', 'puesto', 'activo', 'estadoPerfil'])
+        )
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. Monthly Rosters (authenticated read; admin full write;
+    //    operational users may only update their own confirmacionesLectura entry).
+    match /rosters/{rosterId} {
+      allow read: if isSignedIn();
+      allow create: if isSuperAdmin() && isValidRoster(request.resource.data);
+      allow update: if isValidRoster(request.resource.data) && (
+        isSuperAdmin() ||
+        (isSignedIn() && isValidRosterReadConfirmation())
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // 3. Fleet Units (authenticated read; SUPER_ADMIN write).
+    match /fleetUnits/{unitId} {
+      allow read: if isSignedIn();
+      allow create: if isSuperAdmin() && isValidFleetUnit(request.resource.data);
+      allow update: if isSuperAdmin() && isValidFleetUnit(request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. Mechanical Incidents (authenticated read; operational create as ABIERTA;
+    //    SUPER_ADMIN or MECANICO update repair/resolution fields; SUPER_ADMIN delete).
+    match /incidents/{incidentId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+        isValidIncident(request.resource.data) &&
+        request.resource.data.estado == 'ABIERTA' &&
+        (
+          request.resource.data.reportadoPorId == request.auth.uid ||
+          hasClaimEmployeeId(request.resource.data.reportadoPorId)
+        );
+      allow update: if isValidIncident(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'reportadoPorId', 'reportadoPorNombre', 'fechaReporte']) &&
+        (
+          isSuperAdmin() ||
+          (
+            isMechanic() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'estado', 'mecanicoAsignadoId', 'mecanicoAsignadoNombre', 'notasMecanico', 'fechaResolucion'
+            ]) &&
+            isValidIncidentStateTransition()
+          )
+        );
+      allow delete: if isSuperAdmin();
+    }
+
+    // 5. Employee Suggestions & Shift Swap Requests
+    match /suggestions/{suggestionId} {
+      allow read: if isSuperAdmin() || (
+        isSignedIn() && (
+          resource.data.usuarioId == request.auth.uid ||
+          hasClaimEmployeeId(resource.data.usuarioId) ||
+          ('companeroId' in resource.data && (
+            resource.data.companeroId == request.auth.uid ||
+            hasClaimEmployeeId(resource.data.companeroId)
+          ))
+        )
+      );
+      allow create: if isSignedIn() &&
+        isValidSuggestion(request.resource.data) &&
+        request.resource.data.estado == 'PENDIENTE' &&
+        (
+          request.resource.data.usuarioId == request.auth.uid ||
+          hasClaimEmployeeId(request.resource.data.usuarioId)
+        );
+      allow update: if isSuperAdmin() &&
+        isValidSuggestion(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'usuarioId', 'usuarioNombre', 'fechaCreacion']) &&
+        resource.data.estado == 'PENDIENTE' &&
+        request.resource.data.estado in ['APROBADA', 'RECHAZADA', 'APROBADO', 'RECHAZADO'];
+      allow delete: if isSuperAdmin();
+    }
+
+    // 6. Activity Log & Telegram Authorized Chats (SUPER_ADMIN only)
+    match /activityLog/{logId} {
+      allow read: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidActivityLog(request.resource.data);
+      allow update: if isSuperAdmin() && isValidActivityLog(request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /telegramAuthorizedChats/{chatId} {
+      allow read: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidTelegramChat(request.resource.data);
+      allow update: if isSuperAdmin() && isValidTelegramChat(request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 7. Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

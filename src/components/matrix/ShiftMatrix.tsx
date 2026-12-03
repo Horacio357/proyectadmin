@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   EmergencyReplacementCandidate,
   Employee,
@@ -118,6 +119,7 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
   // Modo Pincel Rápido (Drag-to-Paint)
   const [paintBrushShift, setPaintBrushShift] = useState<ShiftCode | null>(null);
   const isPaintingRef = useRef<boolean>(false);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleMouseUp = () => {
@@ -189,6 +191,13 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
         );
       });
   }, [employees, selectedPuesto, searchTerm]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredEmployees.length,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => 50,
+    overscan: 8,
+  });
 
   // Auditoría por empleado
   const employeesAudit = useMemo(() => {
@@ -960,7 +969,10 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
 
           {/* Grilla Interactiva Tipo Hoja de Cálculo (Excel) adaptada para celular, tablet y laptop */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-card overflow-hidden print:border-slate-400 print:shadow-none">
-            <div className="overflow-x-auto max-h-[calc(100dvh-260px)] min-h-[380px] print:max-h-none print:min-h-0 print:overflow-visible relative scrollbar-thin">
+            <div
+              ref={tableScrollRef}
+              className="overflow-auto max-h-[calc(100dvh-260px)] min-h-[380px] print:max-h-none print:min-h-0 print:overflow-visible relative scrollbar-thin"
+            >
               <table className="w-full border-collapse text-xs">
                 {/* Cabecera Fija */}
                 <thead className="sticky top-0 z-30 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200/90 dark:border-slate-800">
@@ -1055,24 +1067,48 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredEmployees.map((emp, empIdx) => {
-                      const userAssignments = roster.asignaciones[emp.id] || {};
-                      const compliance = employeesAudit.get(emp.id);
-                      const posConfig = POSITION_CONFIG[emp.puesto];
-                      const alerts = compliance?.alerts || [];
-                      const docSummary = getEmployeeDocumentSummary(emp);
-                      const assignedUnit = fleetUnits.find(
-                        (u) =>
-                          u.choferTurnoMId === emp.id ||
-                          u.choferTurnoTId === emp.id ||
-                          u.choferTurnoNId === emp.id
-                      );
+                    (() => {
+                      const virtualRows = rowVirtualizer.getVirtualItems();
+                      const paddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+                      const paddingBottom =
+                        virtualRows.length > 0
+                          ? rowVirtualizer.getTotalSize() -
+                            virtualRows[virtualRows.length - 1].end
+                          : 0;
 
                       return (
-                        <tr
-                          key={emp.id}
-                          className="hover:bg-sky-50/35 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
-                        >
+                        <>
+                          {paddingTop > 0 && (
+                            <tr aria-hidden="true">
+                              <td
+                                colSpan={daysArray.length + 4}
+                                style={{ height: `${paddingTop}px`, padding: 0, border: 0 }}
+                              />
+                            </tr>
+                          )}
+                          {virtualRows.map((virtualRow) => {
+                            const empIdx = virtualRow.index;
+                            const emp = filteredEmployees[empIdx];
+                            if (!emp) return null;
+                            const userAssignments = roster.asignaciones[emp.id] || {};
+                            const compliance = employeesAudit.get(emp.id);
+                            const posConfig = POSITION_CONFIG[emp.puesto];
+                            const alerts = compliance?.alerts || [];
+                            const docSummary = getEmployeeDocumentSummary(emp);
+                            const assignedUnit = fleetUnits.find(
+                              (u) =>
+                                u.choferTurnoMId === emp.id ||
+                                u.choferTurnoTId === emp.id ||
+                                u.choferTurnoNId === emp.id
+                            );
+
+                            return (
+                              <tr
+                                key={emp.id}
+                                data-index={virtualRow.index}
+                                ref={rowVirtualizer.measureElement}
+                                className="hover:bg-sky-50/35 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
+                              >
                           {/* Tarjeta Identificatoria del Empleado (Clic para abrir Ficha 360°) */}
                           <td className="sticky left-0 z-20 bg-white group-hover:bg-sky-50/90 dark:bg-slate-900 dark:group-hover:bg-slate-900 p-1.5 sm:p-2 border-r border-slate-200/90 dark:border-slate-800 shadow-[4px_0_10px_rgba(15,23,42,0.03)] dark:shadow-[4px_0_8px_rgba(0,0,0,0.3)] transition-colors duration-150">
                             <button
@@ -1226,9 +1262,20 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                               </span>
                             )}
                           </td>
-                        </tr>
+                              </tr>
+                            );
+                          })}
+                          {paddingBottom > 0 && (
+                            <tr aria-hidden="true">
+                              <td
+                                colSpan={daysArray.length + 4}
+                                style={{ height: `${paddingBottom}px`, padding: 0, border: 0 }}
+                              />
+                            </tr>
+                          )}
+                        </>
                       );
-                    })
+                    })()
                   )}
                 </tbody>
 

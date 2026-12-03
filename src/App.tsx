@@ -79,6 +79,13 @@ const BulkImportModal = lazy(() =>
   import('./components/admin/BulkImportModal').then((m) => ({ default: m.BulkImportModal }))
 );
 
+import { useRosterHistory } from './hooks/useRosterHistory';
+import { cloudSyncService } from './services/cloudSyncService';
+
+const LoginModal = lazy(() =>
+  import('./components/auth/LoginModal').then((m) => ({ default: m.LoginModal }))
+);
+
 export const App: React.FC = () => {
   // Modo Día / Modo Noche (arranca en Modo Día por defecto)
   const [theme, setTheme] = useState<ThemeMode>(() => storageService.getTheme());
@@ -116,10 +123,6 @@ export const App: React.FC = () => {
     storageService.getGoogleMapsApiKey()
   );
 
-  // Historial Deshacer / Rehacer (Ctrl+Z / Ctrl+Y) para la Matriz de Turnos
-  const [undoStack, setUndoStack] = useState<MonthlyAssignments[]>([]);
-  const [redoStack, setRedoStack] = useState<MonthlyAssignments[]>([]);
-
   // Bitácora de Actividad Reciente persistente y Modales UX Enterprise
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>(() =>
     storageService.getActivityLog()
@@ -128,6 +131,7 @@ export const App: React.FC = () => {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedEmployee360Id, setSelectedEmployee360Id] = useState<string | null>(null);
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
   // Copiloto IA Operativo & Puente Bidireccional con Telegram Bot
   const [isTelegramCopilotOpen, setIsTelegramCopilotOpen] = useState(false);
@@ -426,8 +430,7 @@ export const App: React.FC = () => {
   const handleChangeMonth = (newYear: number, newMonth: number) => {
     setCurrentYear(newYear);
     setCurrentMonth(newMonth);
-    setUndoStack([]);
-    setRedoStack([]);
+    clearHistory();
     const nextRoster = storageService.getRoster(newYear, newMonth);
     setRoster(nextRoster);
     showToast(`Diagrama de ${MONTH_NAMES[newMonth - 1]} ${newYear} cargado.`);
@@ -460,90 +463,44 @@ export const App: React.FC = () => {
     [roster, employees, showToast]
   );
 
-  // Guardar snapshot en la pila de Deshacer antes de mutar asignaciones
-  const pushUndoSnapshot = useCallback((currentAssign: MonthlyAssignments) => {
-    const cloned: MonthlyAssignments = JSON.parse(JSON.stringify(currentAssign));
-    setUndoStack((prev) => [cloned, ...prev.slice(0, 29)]);
-    setRedoStack([]);
-  }, []);
-
-  const handleUndo = useCallback(() => {
-    if (undoStack.length === 0) return;
-    const [previousAssign, ...restUndo] = undoStack;
-    const currentClone: MonthlyAssignments = JSON.parse(JSON.stringify(roster.asignaciones));
-    setRedoStack((prev) => [currentClone, ...prev.slice(0, 29)]);
-    setUndoStack(restUndo);
-
-    setRoster((prev) => {
-      const updated: MonthlyRoster = {
-        ...prev,
-        asignaciones: previousAssign,
-        updatedAt: new Date().toISOString(),
-      };
-      storageService.saveRoster(updated);
-      return updated;
+  const { undoStack, redoStack, pushUndoSnapshot, clearHistory, handleUndo, handleRedo } =
+    useRosterHistory({
+      roster,
+      setRoster,
+      onToast: showToast,
     });
-    showToast('↩️ Cambio deshecho (Ctrl+Z).');
-  }, [undoStack, roster.asignaciones, showToast]);
 
-  const handleRedo = useCallback(() => {
-    if (redoStack.length === 0) return;
-    const [nextAssign, ...restRedo] = redoStack;
-    const currentClone: MonthlyAssignments = JSON.parse(JSON.stringify(roster.asignaciones));
-    setUndoStack((prev) => [currentClone, ...prev.slice(0, 29)]);
-    setRedoStack(restRedo);
+  // Sincronización en tiempo real con Firebase Firestore (solo si VITE_FIREBASE_* está configurado)
+  useEffect(() => {
+    if (!cloudSyncService.isEnabled()) return;
+    const unsubEmp = cloudSyncService.subscribeEmployees((list) => setEmployees(list));
+    const unsubRoster = cloudSyncService.subscribeRoster(currentYear, currentMonth, (r) =>
+      setRoster(r)
+    );
+    const unsubFleet = cloudSyncService.subscribeFleetUnits((units) => setFleetUnits(units));
+    const unsubInc = cloudSyncService.subscribeIncidents((inc) => setIncidents(inc));
+    const unsubSug = cloudSyncService.subscribeSuggestions((sugs) => setSuggestions(sugs));
+    return () => {
+      unsubEmp();
+      unsubRoster();
+      unsubFleet();
+      unsubInc();
+      unsubSug();
+    };
+  }, [currentYear, currentMonth]);
 
-    setRoster((prev) => {
-      const updated: MonthlyRoster = {
-        ...prev,
-        asignaciones: nextAssign,
-        updatedAt: new Date().toISOString(),
-      };
-      storageService.saveRoster(updated);
-      return updated;
-    });
-    showToast('↪️ Cambio rehecho (Ctrl+Y).');
-  }, [redoStack, roster.asignaciones, showToast]);
-
-  // Atajos globales de teclado: Ctrl+K (Buscador Global), Ctrl+Z (Deshacer), Ctrl+Y / Ctrl+Shift+Z (Rehacer)
+  // Atajo global de teclado: Ctrl+K (Buscador Global)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      const isMod = e.ctrlKey || e.metaKey;
-      if (!isMod) return;
-
-      const key = e.key.toLowerCase();
-      if (key === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
-        return;
-      }
-
-      const target = e.target as HTMLElement | null;
-      const isInputFocused =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-
-      if (isInputFocused) return;
-
-      if (key === 'z' && !e.shiftKey) {
-        if (undoStack.length > 0) {
-          e.preventDefault();
-          handleUndo();
-        }
-      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
-        if (redoStack.length > 0) {
-          e.preventDefault();
-          handleRedo();
-        }
       }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [undoStack.length, redoStack.length, handleUndo, handleRedo]);
+  }, []);
 
   // Actualización individual de celda en la matriz
   const handleUpdateShift = (employeeId: string, day: number, newShift: ShiftCode) => {
@@ -830,8 +787,7 @@ export const App: React.FC = () => {
       setRequirements(freshRequirements);
       setFleetUnits(freshFleetUnits);
       setIncidents(freshIncidents);
-      setUndoStack([]);
-      setRedoStack([]);
+      clearHistory();
       showToast('Datos restaurados al estado de demostración.');
     }
   };
@@ -854,8 +810,7 @@ export const App: React.FC = () => {
       setSuggestions([]);
       setIncidents([]);
       setFleetUnits(cleanFleetUnits);
-      setUndoStack([]);
-      setRedoStack([]);
+      clearHistory();
       setSelectedEmployee360Id(null);
       setActiveTab('staff');
 
@@ -1668,6 +1623,19 @@ export const App: React.FC = () => {
             onKeySaved={(_geminiKey, gMapsKey) => {
               setGoogleMapsApiKey(gMapsKey || '');
               showToast('Configuración de claves API guardada.');
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Modal de Acceso a la Nube (Firebase Auth) */}
+      {isLoginModalOpen && (
+        <Suspense fallback={null}>
+          <LoginModal
+            isOpen={isLoginModalOpen}
+            onClose={() => setIsLoginModalOpen(false)}
+            onSuccess={(userEmail) => {
+              showToast(`☁️ Conectado a TurnoSmart Nube como ${userEmail}.`);
             }}
           />
         </Suspense>
