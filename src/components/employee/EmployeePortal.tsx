@@ -65,6 +65,7 @@ interface EmployeePortalProps {
     notas?: string
   ) => void;
   onRequestDocumentRenewalFranco?: (docId: string, docTitle: string) => void;
+  onConfirmRosterRead?: (employeeId: string) => void;
 }
 
 export const EmployeePortal: React.FC<EmployeePortalProps> = ({
@@ -79,6 +80,7 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
   onCreateIncident,
   onUpdateIncidentStatus,
   onRequestDocumentRenewalFranco,
+  onConfirmRosterRead,
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showFaultModal, setShowFaultModal] = useState(false);
@@ -367,6 +369,28 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({
               <span>Reportar Falla a Taller</span>
             </button>
           )}
+          {onConfirmRosterRead && currentUser.estadoPerfil === 'APROBADO' && (
+            roster.confirmacionesLectura?.[currentUser.id] ? (
+              <span
+                className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold"
+                title={`Confirmado el ${new Date(roster.confirmacionesLectura[currentUser.id]).toLocaleString('es-AR')}`}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Lectura Confirmada</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onConfirmRosterRead(currentUser.id)}
+                className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm transition-all active:scale-95"
+                title="Confirmar que recibiste y leíste tu diagrama de turnos del mes"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Confirmar Lectura del Mes</span>
+              </button>
+            )
+          )}
+
           <button
             type="button"
             disabled={currentUser.estadoPerfil !== 'APROBADO'}

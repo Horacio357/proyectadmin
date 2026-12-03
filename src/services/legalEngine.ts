@@ -156,7 +156,8 @@ export function auditEmployeeRoster(
   employee: Employee,
   assignments: Record<number, ShiftCode>,
   year: number,
-  month: number
+  month: number,
+  previousMonthLastShift?: ShiftCode
 ): EmployeeCompliance {
   const daysInMonth = getDaysInMonth(year, month);
   const requiredFrancos = getRequiredFrancos(daysInMonth);
@@ -166,6 +167,29 @@ export function auditEmployeeRoster(
   let totalHoras = 0;
   let currentConsecutiveWork = 0;
   let maxConsecutiveWork = 0;
+
+  // Auditoría Inter-Mes: Descanso entre el último día del mes anterior y el Día 1 actual
+  if (previousMonthLastShift) {
+    const prevDef = SHIFTS[previousMonthLastShift];
+    const day1Shift = assignments[1] || 'F';
+    const day1Def = SHIFTS[day1Shift];
+    if (!prevDef.isRest && !day1Def.isRest) {
+      const restHours = calculateInterShiftRestHours(previousMonthLastShift, day1Shift);
+      if (restHours < 12) {
+        alerts.push({
+          id: `err-rest-intermonth-${employee.id}`,
+          employeeId: employee.id,
+          employeeName: `${employee.nombre} ${employee.apellido}`,
+          severity: 'DANGER',
+          ruleCode: 'DESCANSO_INTERJORNADA',
+          title: 'Descanso inter-mes insuficiente',
+          message: `Solo ${restHours} hs de pausa entre ${prevDef.label} (cierre mes anterior) y ${day1Def.label} (día 1). Mínimo legal: 12 hs.`,
+          day: 1,
+          articleRef: 'LCT Art. 197 (Transición inter-mes)',
+        });
+      }
+    }
+  }
 
   for (let day = 1; day <= daysInMonth; day++) {
     const shift = assignments[day] || 'F';
@@ -298,7 +322,8 @@ export function auditEmployeeRoster(
  */
 export function auditEntireRoster(
   employees: Employee[],
-  roster: MonthlyRoster
+  roster: MonthlyRoster,
+  previousMonthTail?: Record<string, ShiftCode>
 ): RosterAuditSummary {
   const activeOperativos = employees.filter(
     (e) => e.activo && e.role === 'OPERATIVO' && (e.estadoPerfil === undefined || e.estadoPerfil === 'APROBADO')
@@ -311,7 +336,14 @@ export function auditEntireRoster(
 
   activeOperativos.forEach((emp) => {
     const userAssignments = roster.asignaciones[emp.id] || {};
-    const compliance = auditEmployeeRoster(emp, userAssignments, roster.anio, roster.mes);
+    const prevLastShift = previousMonthTail ? previousMonthTail[emp.id] : undefined;
+    const compliance = auditEmployeeRoster(
+      emp,
+      userAssignments,
+      roster.anio,
+      roster.mes,
+      prevLastShift
+    );
 
     allAlerts.push(...compliance.alerts);
 

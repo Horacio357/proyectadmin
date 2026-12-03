@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  ActivityLogEntry,
   Employee,
   FleetUnit,
   MechanicalIncident,
@@ -22,11 +23,7 @@ import {
 import { getEmployeeDocumentSummary } from '../../services/legalEngine';
 import { NavTabId } from '../layout/Navbar';
 
-export interface ActivityLogEntry {
-  id: string;
-  message: string;
-  timestamp: string;
-}
+export type { ActivityLogEntry };
 
 interface NotificationCenterDrawerProps {
   isOpen: boolean;

@@ -753,6 +753,14 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                             <span className="font-extrabold text-sm text-slate-900 dark:text-white group-hover:text-sky-600 truncate">
                               {emp.nombre} {emp.apellido}
                             </span>
+                            {roster.confirmacionesLectura?.[emp.id] && (
+                              <span
+                                title={`Diagrama leído el ${new Date(roster.confirmacionesLectura[emp.id]).toLocaleString('es-AR')}`}
+                                className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[9px] font-extrabold shrink-0"
+                              >
+                                ✓ Leído
+                              </span>
+                            )}
                             {docSummary.worstState === 'VENCIDO' && (
                               <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[9px] font-extrabold shrink-0">
                                 DOC VENC.
@@ -1095,6 +1103,14 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                                   <span className="font-bold text-slate-900 dark:text-slate-200 group-hover:text-sky-700 dark:group-hover:text-sky-400 truncate text-[11px] sm:text-xs transition-colors underline-offset-2 group-hover:underline">
                                     {emp.nombre} {emp.apellido}
                                   </span>
+                                  {roster.confirmacionesLectura?.[emp.id] && (
+                                    <span
+                                      title={`Diagrama confirmado el ${new Date(roster.confirmacionesLectura[emp.id]).toLocaleString('es-AR')}`}
+                                      className="hidden sm:inline-block px-1 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[9px] font-extrabold shrink-0"
+                                    >
+                                      ✓
+                                    </span>
+                                  )}
                                   {docSummary.worstState === 'VENCIDO' && (
                                     <span
                                       title="Documentación o Licencia Habilitante Vencida"

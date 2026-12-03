@@ -1,13 +1,15 @@
 import {
+  ActivityLogEntry,
   Employee,
   FleetUnit,
   MechanicalIncident,
   MonthlyRoster,
+  ShiftCode,
   StaffRequirement,
   SuggestionRequest,
   ThemeMode,
 } from '../types';
-import { DEFAULT_STAFF_REQUIREMENTS } from '../data/constants';
+import { DEFAULT_STAFF_REQUIREMENTS, getDaysInMonth } from '../data/constants';
 import {
   buildDefaultDocumentsForEmployee,
   generateInitialAssignments,
@@ -31,6 +33,7 @@ const STORAGE_KEYS = {
   MECHANICAL_INCIDENTS: 'turnosmart_mech_incidents_v1',
   TELEGRAM_BOT_TOKEN: 'turnosmart_telegram_token_v1',
   PRODUCTION_MODE: 'turnosmart_production_mode_v1',
+  ACTIVITY_LOG: 'turnosmart_activity_log_v1',
 };
 
 export interface TutorialProgress {
@@ -257,6 +260,51 @@ export const storageService = {
     localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, id);
   },
 
+  getActivityLog(): ActivityLogEntry[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.ACTIVITY_LOG);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  saveActivityLog(entries: ActivityLogEntry[]): void {
+    localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOG, JSON.stringify(entries.slice(0, 150)));
+  },
+
+  /**
+   * Devuelve el último turno asignado de cada empleado en el mes inmediatamente anterior
+   * (solo si dicho mes ya existe guardado en localStorage, sin inicializarlo artificialmente).
+   */
+  getPreviousMonthTail(year: number, month: number): Record<string, ShiftCode> {
+    if (typeof localStorage === 'undefined') return {};
+    const prevMonth = month === 1 ? 12 : month - 1;
+    const prevYear = month === 1 ? year - 1 : year;
+    const key = this.getRosterKey(prevYear, prevMonth);
+    const raw =
+      localStorage.getItem(key) ||
+      (prevYear === 2026 && prevMonth === 11 ? localStorage.getItem(STORAGE_KEYS.ROSTER) : null);
+    if (!raw) return {};
+
+    try {
+      const parsed: MonthlyRoster = JSON.parse(raw);
+      const lastDay = getDaysInMonth(prevYear, prevMonth);
+      const tail: Record<string, ShiftCode> = {};
+      Object.entries(parsed.asignaciones || {}).forEach(([empId, daysMap]) => {
+        const shift = daysMap?.[lastDay];
+        if (shift) {
+          tail[empId] = shift;
+        }
+      });
+      return tail;
+    } catch {
+      return {};
+    }
+  },
+
   resetAllData(): void {
     localStorage.removeItem(STORAGE_KEYS.PRODUCTION_MODE);
     localStorage.removeItem(STORAGE_KEYS.EMPLOYEES);
@@ -265,6 +313,7 @@ export const storageService = {
     localStorage.removeItem(STORAGE_KEYS.REQUIREMENTS);
     localStorage.removeItem(STORAGE_KEYS.FLEET_UNITS);
     localStorage.removeItem(STORAGE_KEYS.MECHANICAL_INCIDENTS);
+    localStorage.removeItem(STORAGE_KEYS.ACTIVITY_LOG);
     // Limpiar claves dinámicas de meses
     if (typeof localStorage !== 'undefined') {
       const keysToRemove: string[] = [];
@@ -316,9 +365,10 @@ export const storageService = {
     };
     this.saveRoster(emptyRoster);
 
-    // 4. Vaciar buzón de solicitudes y órdenes de taller de prueba
+    // 4. Vaciar buzón de solicitudes, bitácora y órdenes de taller de prueba
     this.saveSuggestions([]);
     this.saveMechanicalIncidents([]);
+    this.saveActivityLog([]);
 
     // 5. Desvincular choferes demo de las unidades de flota
     const cleanFleetUnits: FleetUnit[] = INITIAL_FLEET_UNITS.map((u) => ({

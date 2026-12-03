@@ -190,7 +190,24 @@ const respOpt = processCopilotMessageSync('Acomodame estos horarios sin infracci
 assert.ok(respOpt && respOpt.executedAction?.type === 'OPTIMIZE_ROSTER', 'Debe ejecutar OPTIMIZE_ROSTER');
 console.log('✓ Prueba 9 superada: Copiloto IA & Telegram Bot resuelve guardia diaria, cambios de turno, S.O.S. y optimización.');
 
+// 10. Prueba de Auditoría Legal Inter-Mes (Turno Noche cierre mes anterior -> Turno Mañana día 1)
+const sampleEmp = INITIAL_EMPLOYEES.find((e) => e.role === 'OPERATIVO')!;
+const day1ViolationAudit = auditEmployeeRoster(
+  sampleEmp,
+  { ...(optRoster.asignaciones[sampleEmp.id] || {}), 1: 'M' },
+  2026,
+  12,
+  'N'
+);
+assert.ok(
+  day1ViolationAudit.alerts.some(
+    (a) => a.ruleCode === 'DESCANSO_INTERJORNADA' && a.day === 1 && a.id.includes('intermonth')
+  ),
+  'Debe detectar infracción inter-mes (0h descanso) cuando termina el mes en Noche (N) y arranca el día 1 en Mañana (M)'
+);
+console.log('✓ Prueba 10 superada: Auditoría legal inter-mes detecta infracciones entre cierre de mes y día 1.');
+
 console.log('=============================================');
-console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (9/9)! ');
+console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (10/10)! ');
 console.log('=============================================');
 

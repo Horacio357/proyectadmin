@@ -67,6 +67,7 @@ export interface MonthlyRoster {
   nombre: string;
   estado: 'BORRADOR' | 'OPTIMIZADO_IA' | 'PUBLICADO';
   asignaciones: MonthlyAssignments;
+  confirmacionesLectura?: Record<string, string>;
   updatedAt: string;
 }
 
@@ -206,3 +207,8 @@ export interface EmergencyReplacementCandidate {
   hasExpiredDocs: boolean;
 }
 
+export interface ActivityLogEntry {
+  id: string;
+  message: string;
+  timestamp: string;
+}

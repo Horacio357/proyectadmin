@@ -1,31 +1,16 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import confetti from 'canvas-confetti';
 import { Send } from 'lucide-react';
 import { Navbar, NavTabId } from './components/layout/Navbar';
 import { ShiftMatrix } from './components/matrix/ShiftMatrix';
-import { EmployeePortal } from './components/employee/EmployeePortal';
-import { RequestsManager } from './components/admin/RequestsManager';
-import { LegalAuditPanel } from './components/legal/LegalAuditPanel';
-import { StaffManager } from './components/admin/StaffManager';
-import { FleetTrafficPanel } from './components/fleet/FleetTrafficPanel';
-import { AIOptimizerModal } from './components/ai/AIOptimizerModal';
-import {
-  TelegramCopilotDrawer,
-  CopilotChatMessage,
-} from './components/ai/TelegramCopilotDrawer';
-import { ApiKeyModal } from './components/common/ApiKeyModal';
-import { EmployeeDrawer360 } from './components/common/EmployeeDrawer360';
-import { CommandPaletteModal } from './components/common/CommandPaletteModal';
-import {
-  NotificationCenterDrawer,
-  ActivityLogEntry,
-} from './components/common/NotificationCenterDrawer';
+import type { CopilotChatMessage } from './components/ai/TelegramCopilotDrawer';
 import {
   TutorialOverlay,
   TUTORIAL_MISSIONS,
   TutorialMissionId,
 } from './components/tutorial/TutorialOverlay';
 import {
+  ActivityLogEntry,
   Employee,
   FleetUnit,
   MechanicalIncident,
@@ -49,8 +34,50 @@ import {
 } from './services/aiCopilotService';
 import { exportRosterToExcel } from './services/excelExport';
 import { applyBulkImportToState, BulkImportPreviewResult } from './services/excelImport';
-import { BulkImportModal } from './components/admin/BulkImportModal';
 import { getDaysInMonth, MONTH_NAMES, SHIFTS } from './data/constants';
+
+const EmployeePortal = lazy(() =>
+  import('./components/employee/EmployeePortal').then((m) => ({ default: m.EmployeePortal }))
+);
+const RequestsManager = lazy(() =>
+  import('./components/admin/RequestsManager').then((m) => ({ default: m.RequestsManager }))
+);
+const LegalAuditPanel = lazy(() =>
+  import('./components/legal/LegalAuditPanel').then((m) => ({ default: m.LegalAuditPanel }))
+);
+const StaffManager = lazy(() =>
+  import('./components/admin/StaffManager').then((m) => ({ default: m.StaffManager }))
+);
+const FleetTrafficPanel = lazy(() =>
+  import('./components/fleet/FleetTrafficPanel').then((m) => ({ default: m.FleetTrafficPanel }))
+);
+const AIOptimizerModal = lazy(() =>
+  import('./components/ai/AIOptimizerModal').then((m) => ({ default: m.AIOptimizerModal }))
+);
+const TelegramCopilotDrawer = lazy(() =>
+  import('./components/ai/TelegramCopilotDrawer').then((m) => ({
+    default: m.TelegramCopilotDrawer,
+  }))
+);
+const ApiKeyModal = lazy(() =>
+  import('./components/common/ApiKeyModal').then((m) => ({ default: m.ApiKeyModal }))
+);
+const EmployeeDrawer360 = lazy(() =>
+  import('./components/common/EmployeeDrawer360').then((m) => ({ default: m.EmployeeDrawer360 }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/common/CommandPaletteModal').then((m) => ({
+    default: m.CommandPaletteModal,
+  }))
+);
+const NotificationCenterDrawer = lazy(() =>
+  import('./components/common/NotificationCenterDrawer').then((m) => ({
+    default: m.NotificationCenterDrawer,
+  }))
+);
+const BulkImportModal = lazy(() =>
+  import('./components/admin/BulkImportModal').then((m) => ({ default: m.BulkImportModal }))
+);
 
 export const App: React.FC = () => {
   // Modo Día / Modo Noche (arranca en Modo Día por defecto)
@@ -93,8 +120,10 @@ export const App: React.FC = () => {
   const [undoStack, setUndoStack] = useState<MonthlyAssignments[]>([]);
   const [redoStack, setRedoStack] = useState<MonthlyAssignments[]>([]);
 
-  // Bitácora de Actividad Reciente y Modales UX Enterprise
-  const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
+  // Bitácora de Actividad Reciente persistente y Modales UX Enterprise
+  const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>(() =>
+    storageService.getActivityLog()
+  );
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedEmployee360Id, setSelectedEmployee360Id] = useState<string | null>(null);
@@ -167,18 +196,22 @@ export const App: React.FC = () => {
       window.clearTimeout(toastTimerRef.current);
     }
     setToastNotification(msg);
-    setActivityLog((prev) => [
-      {
-        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        message: msg,
-        timestamp: new Date().toLocaleTimeString('es-AR', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        }),
-      },
-      ...prev.slice(0, 29),
-    ]);
+    setActivityLog((prev) => {
+      const next = [
+        {
+          id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          message: msg,
+          timestamp: new Date().toLocaleTimeString('es-AR', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
+        },
+        ...prev.slice(0, 149),
+      ];
+      storageService.saveActivityLog(next);
+      return next;
+    });
     toastTimerRef.current = window.setTimeout(() => {
       setToastNotification(null);
       toastTimerRef.current = null;
@@ -400,10 +433,32 @@ export const App: React.FC = () => {
     showToast(`Diagrama de ${MONTH_NAMES[newMonth - 1]} ${newYear} cargado.`);
   };
 
-  // Auditoría en tiempo real del diagrama mensual completo
+  // Auditoría en tiempo real del diagrama mensual completo (incluye transición desde mes anterior si existe)
   const auditSummary = useMemo(() => {
-    return auditEntireRoster(employees, roster);
-  }, [employees, roster]);
+    const previousMonthTail = storageService.getPreviousMonthTail(currentYear, currentMonth);
+    return auditEntireRoster(employees, roster, previousMonthTail);
+  }, [employees, roster, currentYear, currentMonth]);
+
+  const handleConfirmRosterRead = useCallback(
+    (employeeId: string) => {
+      const nowIso = new Date().toISOString();
+      const updatedRoster: MonthlyRoster = {
+        ...roster,
+        confirmacionesLectura: {
+          ...(roster.confirmacionesLectura || {}),
+          [employeeId]: nowIso,
+        },
+        updatedAt: nowIso,
+      };
+      setRoster(updatedRoster);
+      storageService.saveRoster(updatedRoster);
+      const emp = employees.find((e) => e.id === employeeId);
+      showToast(
+        `✅ ${emp ? `${emp.nombre} ${emp.apellido}` : 'Trabajador'} confirmó lectura del diagrama de ${MONTH_NAMES[roster.mes - 1]}.`
+      );
+    },
+    [roster, employees, showToast]
+  );
 
   // Guardar snapshot en la pila de Deshacer antes de mutar asignaciones
   const pushUndoSnapshot = useCallback((currentAssign: MonthlyAssignments) => {
@@ -1389,65 +1444,74 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'fleet' && (
-            <FleetTrafficPanel
-              fleetUnits={fleetUnits}
-              incidents={incidents}
-              employees={employees}
-              googleMapsApiKey={googleMapsApiKey}
-              onUpdateFleetUnits={handleUpdateFleetUnits}
-              onDispatchReserveUnit={handleDispatchReserveUnit}
-              onCreateIncident={handleCreateIncident}
-              onUpdateIncidentStatus={handleUpdateIncidentStatus}
-              onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="py-16 text-center text-xs font-semibold text-slate-400">
+                Cargando módulo operativo...
+              </div>
+            }
+          >
+            {activeTab === 'fleet' && (
+              <FleetTrafficPanel
+                fleetUnits={fleetUnits}
+                incidents={incidents}
+                employees={employees}
+                googleMapsApiKey={googleMapsApiKey}
+                onUpdateFleetUnits={handleUpdateFleetUnits}
+                onDispatchReserveUnit={handleDispatchReserveUnit}
+                onCreateIncident={handleCreateIncident}
+                onUpdateIncidentStatus={handleUpdateIncidentStatus}
+                onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
+              />
+            )}
 
-          {activeTab === 'portal' && (
-            <EmployeePortal
-              currentUser={currentUser}
-              employees={employees}
-              roster={roster}
-              suggestions={suggestions}
-              fleetUnits={fleetUnits}
-              incidents={incidents}
-              onSubmitRequest={handleSubmitRequest}
-              onCreateIncident={handleCreateIncident}
-              onUpdateIncidentStatus={handleUpdateIncidentStatus}
-              onRequestDocumentRenewalFranco={handleRequestDocumentRenewalFranco}
-              onUpdateEmployee={handleUpdateEmployee}
-            />
-          )}
+            {activeTab === 'portal' && (
+              <EmployeePortal
+                currentUser={currentUser}
+                employees={employees}
+                roster={roster}
+                suggestions={suggestions}
+                fleetUnits={fleetUnits}
+                incidents={incidents}
+                onSubmitRequest={handleSubmitRequest}
+                onCreateIncident={handleCreateIncident}
+                onUpdateIncidentStatus={handleUpdateIncidentStatus}
+                onRequestDocumentRenewalFranco={handleRequestDocumentRenewalFranco}
+                onUpdateEmployee={handleUpdateEmployee}
+                onConfirmRosterRead={handleConfirmRosterRead}
+              />
+            )}
 
-          {activeTab === 'requests' && (
-            <RequestsManager
-              suggestions={suggestions}
-              onApproveRequest={handleApproveRequest}
-              onRejectRequest={handleRejectRequest}
-              roster={roster}
-            />
-          )}
+            {activeTab === 'requests' && (
+              <RequestsManager
+                suggestions={suggestions}
+                onApproveRequest={handleApproveRequest}
+                onRejectRequest={handleRejectRequest}
+                roster={roster}
+              />
+            )}
 
-          {activeTab === 'audit' && (
-            <LegalAuditPanel
-              auditSummary={auditSummary}
-              roster={roster}
-              onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
-            />
-          )}
+            {activeTab === 'audit' && (
+              <LegalAuditPanel
+                auditSummary={auditSummary}
+                roster={roster}
+                onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
+              />
+            )}
 
-          {activeTab === 'staff' && (
-            <StaffManager
-              employees={employees}
-              onUpdateEmployee={handleUpdateEmployee}
-              onAddEmployee={handleAddEmployee}
-              onApproveProfile={handleApproveProfile}
-              onDenyProfile={handleDenyProfile}
-              onOpenBulkImport={() => setIsBulkImportOpen(true)}
-              onClearDemoData={handleClearDemoData}
-              onResetData={handleResetData}
-            />
-          )}
+            {activeTab === 'staff' && (
+              <StaffManager
+                employees={employees}
+                onUpdateEmployee={handleUpdateEmployee}
+                onAddEmployee={handleAddEmployee}
+                onApproveProfile={handleApproveProfile}
+                onDenyProfile={handleDenyProfile}
+                onOpenBulkImport={() => setIsBulkImportOpen(true)}
+                onClearDemoData={handleClearDemoData}
+                onResetData={handleResetData}
+              />
+            )}
+          </Suspense>
         </div>
       </main>
 
@@ -1470,113 +1534,144 @@ export const App: React.FC = () => {
       )}
 
       {/* Drawer Lateral: Copiloto IA Operativo & Puente en Vivo con Telegram Bot */}
-      <TelegramCopilotDrawer
-        isOpen={isTelegramCopilotOpen}
-        onClose={() => setIsTelegramCopilotOpen(false)}
-        currentUser={currentUser}
-        year={currentYear}
-        month={currentMonth}
-        daysInMonth={getDaysInMonth(currentYear, currentMonth)}
-        referenceDay={copilotReferenceDay}
-        onChangeReferenceDay={setCopilotReferenceDay}
-        messages={copilotMessages}
-        isProcessing={isCopilotProcessing}
-        onSendMessage={(txt) => handleSendCopilotMessage(txt)}
-        onClearChat={() =>
-          setCopilotMessages((prev) => (prev.length > 0 ? [prev[0]] : []))
-        }
-        telegramToken={telegramToken}
-        isTelegramLive={isTelegramLive}
-        telegramBotInfo={telegramBotInfo}
-        telegramError={telegramError}
-        onConnectTelegram={handleConnectTelegram}
-        onDisconnectTelegram={handleDisconnectTelegram}
-      />
+      {isTelegramCopilotOpen && (
+        <Suspense fallback={null}>
+          <TelegramCopilotDrawer
+            isOpen={isTelegramCopilotOpen}
+            onClose={() => setIsTelegramCopilotOpen(false)}
+            currentUser={currentUser}
+            year={currentYear}
+            month={currentMonth}
+            daysInMonth={getDaysInMonth(currentYear, currentMonth)}
+            referenceDay={copilotReferenceDay}
+            onChangeReferenceDay={setCopilotReferenceDay}
+            messages={copilotMessages}
+            isProcessing={isCopilotProcessing}
+            onSendMessage={(txt) => handleSendCopilotMessage(txt)}
+            onClearChat={() =>
+              setCopilotMessages((prev) => (prev.length > 0 ? [prev[0]] : []))
+            }
+            telegramToken={telegramToken}
+            isTelegramLive={isTelegramLive}
+            telegramBotInfo={telegramBotInfo}
+            telegramError={telegramError}
+            onConnectTelegram={handleConnectTelegram}
+            onDisconnectTelegram={handleDisconnectTelegram}
+          />
+        </Suspense>
+      )}
 
       {/* Inspector Lateral Deslizante: Ficha 360° del Empleado */}
-      <EmployeeDrawer360
-        employee={selectedEmployee360}
-        onClose={() => setSelectedEmployee360Id(null)}
-        roster={roster}
-        fleetUnits={fleetUnits}
-        onUpdateEmployee={handleUpdateEmployee}
-        onUpdateShift={handleUpdateShift}
-        onAssignUnitToDriver={handleAssignUnitToDriver}
-      />
+      {selectedEmployee360 && (
+        <Suspense fallback={null}>
+          <EmployeeDrawer360
+            employee={selectedEmployee360}
+            onClose={() => setSelectedEmployee360Id(null)}
+            roster={roster}
+            fleetUnits={fleetUnits}
+            onUpdateEmployee={handleUpdateEmployee}
+            onUpdateShift={handleUpdateShift}
+            onAssignUnitToDriver={handleAssignUnitToDriver}
+          />
+        </Suspense>
+      )}
 
       {/* Modal de Importación Masiva desde Excel (.xlsx/.xls) o CSV (.csv) */}
-      <BulkImportModal
-        isOpen={isBulkImportOpen}
-        onClose={() => setIsBulkImportOpen(false)}
-        existingEmployees={employees}
-        year={currentYear}
-        month={currentMonth}
-        onConfirmImport={handleConfirmBulkImport}
-      />
+      {isBulkImportOpen && (
+        <Suspense fallback={null}>
+          <BulkImportModal
+            isOpen={isBulkImportOpen}
+            onClose={() => setIsBulkImportOpen(false)}
+            existingEmployees={employees}
+            year={currentYear}
+            month={currentMonth}
+            onConfirmImport={handleConfirmBulkImport}
+          />
+        </Suspense>
+      )}
 
       {/* Buscador Global Instantáneo / Command Palette (Ctrl+K) */}
-      <CommandPaletteModal
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        employees={employees}
-        fleetUnits={fleetUnits}
-        incidents={incidents}
-        theme={theme}
-        canUndo={undoStack.length > 0}
-        onSelectEmployee360={(emp) => setSelectedEmployee360Id(emp.id)}
-        onSwitchUserProfile={(emp) => {
-          setCurrentUserId(emp.id);
-          storageService.saveCurrentUserId(emp.id);
-          setActiveTab('portal');
-          showToast(`👤 Simulando sesión de ${emp.nombre} ${emp.apellido} (${emp.legajo}).`);
-        }}
-        onNavigateTab={(tab) => setActiveTab(tab)}
-        onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
-        onExportExcel={handleExportExcel}
-        onOpenBulkImport={() => setIsBulkImportOpen(true)}
-        onToggleTheme={toggleTheme}
-        onUndo={handleUndo}
-        onStartTutorial={handleOpenTutorial}
-      />
+      {isCommandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            employees={employees}
+            fleetUnits={fleetUnits}
+            incidents={incidents}
+            theme={theme}
+            canUndo={undoStack.length > 0}
+            onSelectEmployee360={(emp) => setSelectedEmployee360Id(emp.id)}
+            onSwitchUserProfile={(emp) => {
+              setCurrentUserId(emp.id);
+              storageService.saveCurrentUserId(emp.id);
+              setActiveTab('portal');
+              showToast(`👤 Simulando sesión de ${emp.nombre} ${emp.apellido} (${emp.legajo}).`);
+            }}
+            onNavigateTab={(tab) => setActiveTab(tab)}
+            onOpenAIOptimizer={() => setIsAIOptimizerOpen(true)}
+            onExportExcel={handleExportExcel}
+            onOpenBulkImport={() => setIsBulkImportOpen(true)}
+            onToggleTheme={toggleTheme}
+            onUndo={handleUndo}
+            onStartTutorial={handleOpenTutorial}
+          />
+        </Suspense>
+      )}
 
       {/* Centro de Notificaciones Unificado & Bitácora Operativa */}
-      <NotificationCenterDrawer
-        isOpen={isNotificationsOpen}
-        onClose={() => setIsNotificationsOpen(false)}
-        employees={employees}
-        fleetUnits={fleetUnits}
-        incidents={incidents}
-        suggestions={suggestions}
-        auditSummary={auditSummary}
-        activityLog={activityLog}
-        onClearActivityLog={() => setActivityLog([])}
-        onNavigateTab={(tab) => setActiveTab(tab)}
-        onSelectEmployee360={(emp) => setSelectedEmployee360Id(emp.id)}
-      />
+      {isNotificationsOpen && (
+        <Suspense fallback={null}>
+          <NotificationCenterDrawer
+            isOpen={isNotificationsOpen}
+            onClose={() => setIsNotificationsOpen(false)}
+            employees={employees}
+            fleetUnits={fleetUnits}
+            incidents={incidents}
+            suggestions={suggestions}
+            auditSummary={auditSummary}
+            activityLog={activityLog}
+            onClearActivityLog={() => {
+              setActivityLog([]);
+              storageService.saveActivityLog([]);
+            }}
+            onNavigateTab={(tab) => setActiveTab(tab)}
+            onSelectEmployee360={(emp) => setSelectedEmployee360Id(emp.id)}
+          />
+        </Suspense>
+      )}
 
       {/* Modal de Optimización con IA */}
-      <AIOptimizerModal
-        isOpen={isAIOptimizerOpen}
-        onClose={() => setIsAIOptimizerOpen(false)}
-        employees={employees}
-        requirements={requirements}
-        onUpdateRequirements={(reqs) => {
-          setRequirements(reqs);
-          storageService.saveRequirements(reqs);
-        }}
-        roster={roster}
-        onApplyOptimization={handleApplyOptimization}
-      />
+      {isAIOptimizerOpen && (
+        <Suspense fallback={null}>
+          <AIOptimizerModal
+            isOpen={isAIOptimizerOpen}
+            onClose={() => setIsAIOptimizerOpen(false)}
+            employees={employees}
+            requirements={requirements}
+            onUpdateRequirements={(reqs) => {
+              setRequirements(reqs);
+              storageService.saveRequirements(reqs);
+            }}
+            roster={roster}
+            onApplyOptimization={handleApplyOptimization}
+          />
+        </Suspense>
+      )}
 
       {/* Modal de Claves API (Google Maps Platform & Gemini AI) */}
-      <ApiKeyModal
-        isOpen={isApiKeyModalOpen}
-        onClose={() => setIsApiKeyModalOpen(false)}
-        onKeySaved={(_geminiKey, gMapsKey) => {
-          setGoogleMapsApiKey(gMapsKey || '');
-          showToast('Configuración de claves API guardada.');
-        }}
-      />
+      {isApiKeyModalOpen && (
+        <Suspense fallback={null}>
+          <ApiKeyModal
+            isOpen={isApiKeyModalOpen}
+            onClose={() => setIsApiKeyModalOpen(false)}
+            onKeySaved={(_geminiKey, gMapsKey) => {
+              setGoogleMapsApiKey(gMapsKey || '');
+              showToast('Configuración de claves API guardada.');
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Sistema de Tutorial Interactivo estilo Videojuego */}
       <TutorialOverlay
