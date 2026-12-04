@@ -24,11 +24,12 @@ import {
   Bell,
   Send,
   Trash2,
+  BarChart3,
 } from 'lucide-react';
 import { Employee, RosterAuditSummary, ThemeMode } from '../../types';
 import { MONTH_NAMES, POSITION_CONFIG } from '../../data/constants';
 
-export type NavTabId = 'matrix' | 'fleet' | 'portal' | 'requests' | 'audit' | 'staff';
+export type NavTabId = 'matrix' | 'fleet' | 'portal' | 'requests' | 'audit' | 'staff' | 'reports';
 
 interface NavbarProps {
   currentUser: Employee;
@@ -539,6 +540,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </span>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('reports')}
+              className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
+                activeTab === 'reports'
+                  ? 'bg-white dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200/90 dark:border-rose-500/30 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/50 border border-transparent'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Informes & PDF</span>
+              <span className="lg:hidden">Informes</span>
+            </button>
           </>
         ) : (
           <>
@@ -826,6 +841,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </span>
                   )}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleTabClick('reports')}
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
+                    activeTab === 'reports'
+                      ? 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-transparent'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4" />
+                    <span>Gráficas & Informes PDF</span>
+                  </div>
+                </button>
               </>
             ) : (
               <>
@@ -1031,6 +1061,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {pendingProfilesCount}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabClick('reports')}
+              className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${
+                activeTab === 'reports'
+                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50/90 dark:bg-rose-950/50'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>Informes</span>
             </button>
           </>
         ) : (

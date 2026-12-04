@@ -85,6 +85,11 @@ import { cloudSyncService } from './services/cloudSyncService';
 const LoginModal = lazy(() =>
   import('./components/auth/LoginModal').then((m) => ({ default: m.LoginModal }))
 );
+const ReportsDashboard = lazy(() =>
+  import('./components/reports/ReportsDashboard').then((m) => ({
+    default: m.ReportsDashboard,
+  }))
+);
 
 export const App: React.FC = () => {
   // Modo Día / Modo Noche (arranca en Modo Día por defecto)
@@ -1470,6 +1475,18 @@ export const App: React.FC = () => {
                 onResetData={handleResetData}
               />
             )}
+
+            {activeTab === 'reports' && (
+              <ReportsDashboard
+                employees={employees}
+                roster={roster}
+                auditSummary={auditSummary}
+                fleetUnits={fleetUnits}
+                incidents={incidents}
+                suggestions={suggestions}
+                onShowToast={showToast}
+              />
+            )}
           </Suspense>
         </div>
       </main>
@@ -1651,7 +1668,7 @@ export const App: React.FC = () => {
         missionIndex={missionIndex}
         xp={tutorialProgress.xp}
         isReplay={isTutorialReplay}
-        activeTab={activeTab === 'fleet' ? 'matrix' : activeTab}
+        activeTab={activeTab === 'fleet' || activeTab === 'reports' ? 'matrix' : activeTab}
         isAIOptimizerOpen={isAIOptimizerOpen}
         onStartMissions={handleStartMissions}
         onExitTutorial={() => {
