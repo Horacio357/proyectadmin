@@ -786,6 +786,177 @@ export function processCopilotMessageSync(
     };
   }
 
+  // 10. COMANDO: VENCIMIENTOS DE DOCUMENTACIÓN / LICENCIAS (/vencimientos)
+  if (
+    q === '/vencimientos' ||
+    q === '/documentacion' ||
+    q === '/licencias' ||
+    q.includes('vencimiento') ||
+    q.includes('licencia vencida') ||
+    q.includes('linti') ||
+    q.includes('psicofisico') ||
+    q.includes('carnet')
+  ) {
+    const expiredList: string[] = [];
+    const expiringList: string[] = [];
+
+    activeOps.forEach((emp) => {
+      const sum = getEmployeeDocumentSummary(emp);
+      sum.evaluated.forEach((doc) => {
+        if (doc.estado === 'VENCIDO') {
+          expiredList.push(
+            `• 🔴 **${emp.nombre} ${emp.apellido}** (${emp.legajo}): *${doc.titulo}* venció el ${doc.fechaVencimiento}`
+          );
+        } else if (doc.estado === 'POR_VENCER') {
+          expiringList.push(
+            `• 🟡 **${emp.nombre} ${emp.apellido}** (${emp.legajo}): *${doc.titulo}* vence en ${doc.diasRestantes} días (${doc.fechaVencimiento})`
+          );
+        }
+      });
+    });
+
+    if (expiredList.length === 0 && expiringList.length === 0) {
+      return {
+        replyText: `🟢 **Documentación al 100%:** Todo el personal activo (${activeOps.length}) tiene LINTI, Carnet y Psicofísico vigentes.`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    return {
+      replyText:
+        `🪪 **Control de Documentación y Licencias:**\n\n` +
+        (expiredList.length > 0 ? `**Vencidas (${expiredList.length}):**\n${expiredList.join('\n')}\n\n` : '') +
+        (expiringList.length > 0 ? `**Por vencer ≤15 días (${expiringList.length}):**\n${expiringList.join('\n')}` : ''),
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 11. COMANDO: TALLER Y ÓRDENES MECÁNICAS (/taller)
+  if (
+    q === '/taller' ||
+    q === '/fallas' ||
+    q.includes('en taller') ||
+    q.includes('ordenes de taller') ||
+    q.includes('mecanico') ||
+    q.includes('reparacion')
+  ) {
+    const openIncidents = incidents.filter((i) => i.estado !== 'RESUELTA');
+    const unitsInShop = fleetUnits.filter((u) => u.estadoUnidad === 'EN_TALLER');
+
+    if (openIncidents.length === 0 && unitsInShop.length === 0) {
+      return {
+        replyText: `🟢 **Taller Central Despejado:** No hay unidades paradas ni órdenes de reparación activas.`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const incLines = openIncidents.map(
+      (i) =>
+        `• ${i.prioridad === 'CRITICA_PARADA' ? '🔴' : '🟡'} **${i.interno}** (${i.patente}) — *${i.sistema}*: ${i.descripcion} [${i.estado}${i.mecanicoAsignadoNombre ? ` • Mec: ${i.mecanicoAsignadoNombre}` : ''}]`
+    );
+
+    return {
+      replyText:
+        `🔧 **Estado de Taller y Órdenes Activas (${openIncidents.length}):**\n` +
+        (unitsInShop.length > 0
+          ? `• **Unidades en Taller:** ${unitsInShop.map((u) => u.interno).join(', ')}\n\n`
+          : '\n') +
+        incLines.join('\n'),
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 12. COMANDO: SOLICITUDES PENDIENTES DE FRANCO / PERMUTAS (/solicitudes)
+  if (
+    q === '/solicitudes' ||
+    q === '/pedidos' ||
+    q.includes('solicitudes') ||
+    q.includes('pedidos pendientes') ||
+    q.includes('permutas')
+  ) {
+    const pending = suggestions.filter((s) => s.estado === 'PENDIENTE');
+    if (pending.length === 0) {
+      return {
+        replyText: `🟢 **Buzón al Día:** No hay solicitudes de franco ni permutas pendientes de aprobación.`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const lines = pending.map(
+      (s) =>
+        `• **${s.usuarioNombre}** (${s.tipo}): Día **${s.dia}** (Actual: ${s.turnoActual}${s.turnoDeseado ? ` → ${s.turnoDeseado}` : ''}) — _"${s.motivo}"_`
+    );
+
+    return {
+      replyText: `📩 **Solicitudes Pendientes (${pending.length}):**\n${lines.join('\n')}`,
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 13. COMANDO: AUDITORÍA LEGAL DETALLADA (/infracciones)
+  if (
+    q === '/infracciones' ||
+    q === '/auditoria' ||
+    q === '/legal' ||
+    q.includes('infraccion') ||
+    q.includes('auditoria legal') ||
+    q.includes('multas')
+  ) {
+    const audit = auditEntireRoster(employees, roster);
+    if (audit.totalViolations === 0 && audit.totalWarnings === 0) {
+      return {
+        replyText: `🟢 **Auditoría Legal LCT 100% Limpia:** 0 infracciones y 0 alertas en ${monthName} ${roster.anio}.`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const topAlerts = audit.alertsList.slice(0, 12).map(
+      (a) =>
+        `• ${a.severity === 'DANGER' ? '🔴' : '🟡'} **${a.employeeName}**${a.day ? ` (Día ${a.day})` : ''}: ${a.title} — _${a.message}_`
+    );
+
+    return {
+      replyText:
+        `⚖️ **Auditoría Legal (${audit.totalViolations} infracciones, ${audit.totalWarnings} alertas):**\n` +
+        `${topAlerts.join('\n')}` +
+        (audit.alertsList.length > 12 ? `\n_...y ${audit.alertsList.length - 12} más en el panel Auditoría Legal._` : ''),
+      suggestedButtons: [
+        {
+          label: '✨ Acomodar horarios sin infracciones',
+          promptToSend: 'Acomodame estos horarios sin infracciones',
+        },
+      ],
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // 14. COMANDO: FLOTA, TRACKME Y CONFIRMACIONES DE LECTURA (/flota / /trackme / /lecturas)
+  if (
+    q === '/flota' ||
+    q === '/trackme' ||
+    q === '/lecturas' ||
+    q.includes('trackme') ||
+    q.includes('kilometros') ||
+    q.includes('adherencia') ||
+    q.includes('confirmaron lectura') ||
+    q.includes('quien leyo')
+  ) {
+    const confirmedIds = Object.keys(roster.confirmacionesLectura || {});
+    const fleetLines = fleetUnits.map((u) => {
+      const kmTag = u.kmRecorridosTrackMe !== undefined ? ` • ${u.kmRecorridosTrackMe} km` : '';
+      const adhTag = u.adherenciaPct !== undefined ? ` • ${u.adherenciaPct}% adh.` : '';
+      return `• **${u.interno}** (${u.estadoUnidad}): ${u.demoraMinutos > 0 ? `+${u.demoraMinutos}m` : '0m'}${kmTag}${adhTag} — *${u.tramoActual}*`;
+    });
+
+    return {
+      replyText:
+        `🚍 **Resumen de Flota, TrackMe & Lecturas (${monthName}):**\n` +
+        `• **Confirmaron lectura del diagrama:** ${confirmedIds.length}/${activeOps.length} trabajadores.\n\n` +
+        fleetLines.join('\n'),
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
   return null;
 }
 
@@ -823,7 +994,9 @@ Contexto actual (${MONTH_NAMES[context.roster.mes - 1]} ${context.roster.anio}, 
         .map((e) => `${e.nombre} ${e.apellido} (${e.legajo}, ${e.puesto}, Hoy Día ${currentDay}: ${context.roster.asignaciones[e.id]?.[currentDay] || 'F'})`)
         .join('; ')}
 - Auditoría Legal LCT 20.744: ${audit.totalViolations} infracciones, ${audit.totalWarnings} alertas.
-- Flota: ${context.fleetUnits.map((u) => `${u.interno} (${u.estadoUnidad}, +${u.demoraMinutos}m demora)`).join(', ')}.`;
+- Solicitudes pendientes: ${context.suggestions.filter((s) => s.estado === 'PENDIENTE').length}.
+- Órdenes de taller abiertas: ${context.incidents.filter((i) => i.estado !== 'RESUELTA').length}.
+- Flota y TrackMe: ${context.fleetUnits.map((u) => `${u.interno} (${u.estadoUnidad}, +${u.demoraMinutos}m${u.kmRecorridosTrackMe !== undefined ? `, ${u.kmRecorridosTrackMe}km` : ''}${u.adherenciaPct !== undefined ? `, ${u.adherenciaPct}% adh` : ''})`).join(', ')}.`;
 
       const interaction = await ai.interactions.create({
         model: 'gemini-3.8-flash',
