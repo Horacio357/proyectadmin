@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileSpreadsheet,
   Upload,
@@ -73,8 +74,13 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
     onClose();
   };
 
-  return (
-    <div className="ts-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/55 dark:bg-slate-950/80 animate-backdrop">
+  const modalContent = (
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="ts-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4 bg-slate-900/55 dark:bg-slate-950/80 animate-backdrop"
+    >
       <div className="ts-modal-panel w-full max-w-3xl max-h-[90dvh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-modal-panel">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
@@ -262,4 +268,6 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

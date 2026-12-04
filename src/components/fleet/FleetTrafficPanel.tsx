@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   APIProvider,
   Map as GoogleMap,
@@ -33,10 +33,7 @@ import {
   MechanicalIncident,
   MechanicalSystemType,
 } from '../../types';
-
-const TrackMeImportModal = lazy(() =>
-  import('./TrackMeImportModal').then((m) => ({ default: m.TrackMeImportModal }))
-);
+import { TrackMeImportModal } from './TrackMeImportModal';
 
 interface FleetTrafficPanelProps {
   fleetUnits: FleetUnit[];
@@ -1022,16 +1019,12 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
         </div>
       )}
 
-      {showTrackMeModal && (
-        <Suspense fallback={null}>
-          <TrackMeImportModal
-            isOpen={showTrackMeModal}
-            onClose={() => setShowTrackMeModal(false)}
-            fleetUnits={fleetUnits}
-            onApplyFleetUnits={onUpdateFleetUnits}
-          />
-        </Suspense>
-      )}
+      <TrackMeImportModal
+        isOpen={showTrackMeModal}
+        onClose={() => setShowTrackMeModal(false)}
+        fleetUnits={fleetUnits}
+        onApplyFleetUnits={onUpdateFleetUnits}
+      />
     </div>
   );
 };
