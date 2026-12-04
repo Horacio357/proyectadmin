@@ -213,7 +213,7 @@ export const App: React.FC = () => {
         },
         ...prev.slice(0, 149),
       ];
-      storageService.saveActivityLog(next);
+      window.setTimeout(() => storageService.saveActivityLog(next), 0);
       return next;
     });
     toastTimerRef.current = window.setTimeout(() => {
@@ -436,11 +436,15 @@ export const App: React.FC = () => {
     showToast(`Diagrama de ${MONTH_NAMES[newMonth - 1]} ${newYear} cargado.`);
   };
 
+  const previousMonthTail = useMemo(
+    () => storageService.getPreviousMonthTail(currentYear, currentMonth),
+    [currentYear, currentMonth]
+  );
+
   // Auditoría en tiempo real del diagrama mensual completo (incluye transición desde mes anterior si existe)
   const auditSummary = useMemo(() => {
-    const previousMonthTail = storageService.getPreviousMonthTail(currentYear, currentMonth);
     return auditEntireRoster(employees, roster, previousMonthTail);
-  }, [employees, roster, currentYear, currentMonth]);
+  }, [employees, roster, previousMonthTail]);
 
   const handleConfirmRosterRead = useCallback(
     (employeeId: string) => {

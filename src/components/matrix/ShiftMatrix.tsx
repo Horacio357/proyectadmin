@@ -209,6 +209,25 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
     return map;
   }, [employees, roster]);
 
+  // Mapas pre-calculados O(1) para evitar búsquedas repetidas por cada fila/tarjeta móvil
+  const unitByDriverId = useMemo(() => {
+    const map = new Map<string, FleetUnit>();
+    fleetUnits.forEach((u) => {
+      if (u.choferTurnoMId) map.set(u.choferTurnoMId, u);
+      if (u.choferTurnoTId) map.set(u.choferTurnoTId, u);
+      if (u.choferTurnoNId) map.set(u.choferTurnoNId, u);
+    });
+    return map;
+  }, [fleetUnits]);
+
+  const docSummaryByEmpId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getEmployeeDocumentSummary>>();
+    employees.forEach((emp) => {
+      map.set(emp.id, getEmployeeDocumentSummary(emp));
+    });
+    return map;
+  }, [employees]);
+
   // Totales de dotación por día
   const dailyStaffCount = useMemo(() => {
     const counts: Record<number, { M: number; T: number; N: number; F: number }> = {};
@@ -705,13 +724,9 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                 const posConfig = POSITION_CONFIG[emp.puesto];
                 const compliance = employeesAudit.get(emp.id);
                 const dayAlert = compliance?.alerts.find((a) => a.day === activeDayMobile);
-                const docSummary = getEmployeeDocumentSummary(emp);
-                const assignedUnit = fleetUnits.find(
-                  (u) =>
-                    u.choferTurnoMId === emp.id ||
-                    u.choferTurnoTId === emp.id ||
-                    u.choferTurnoNId === emp.id
-                );
+                const docSummary =
+                  docSummaryByEmpId.get(emp.id) || getEmployeeDocumentSummary(emp);
+                const assignedUnit = unitByDriverId.get(emp.id);
                 const isWorkShift = !shiftDef.isRest;
                 const isSosOpen = agendaSosEmpId === emp.id;
                 const sosCandidates = isSosOpen
@@ -728,7 +743,7 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                 return (
                   <div
                     key={emp.id}
-                    className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 shadow-card transition-all duration-200 flex flex-col gap-2.5 ${posConfig.borderAccent}`}
+                    className={`mobile-card-cv bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 shadow-card transition-colors duration-150 flex flex-col gap-2.5 ${posConfig.borderAccent}`}
                   >
                     <div className="flex items-center justify-between gap-2.5">
                       <button
@@ -1094,13 +1109,9 @@ export const ShiftMatrix: React.FC<ShiftMatrixProps> = ({
                             const compliance = employeesAudit.get(emp.id);
                             const posConfig = POSITION_CONFIG[emp.puesto];
                             const alerts = compliance?.alerts || [];
-                            const docSummary = getEmployeeDocumentSummary(emp);
-                            const assignedUnit = fleetUnits.find(
-                              (u) =>
-                                u.choferTurnoMId === emp.id ||
-                                u.choferTurnoTId === emp.id ||
-                                u.choferTurnoNId === emp.id
-                            );
+                            const docSummary =
+                              docSummaryByEmpId.get(emp.id) || getEmployeeDocumentSummary(emp);
+                            const assignedUnit = unitByDriverId.get(emp.id);
 
                             return (
                               <tr

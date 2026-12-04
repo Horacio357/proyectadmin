@@ -15,6 +15,7 @@
     font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
   }
 
   button,
@@ -211,6 +212,24 @@ body[data-tutorial-active="true"] .ts-modal-backdrop {
 
 body[data-tutorial-active="true"] .ts-modal-panel {
   max-height: calc(100dvh - 6.75rem) !important;
+}
+
+/* ==========================================================================
+   OPTIMIZACIÓN DE FLUIDEZ EN CELULARES Y TABLETS (60 FPS TOUCH SCROLL)
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .mobile-card-cv {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 136px;
+  }
+
+  /* Evitar re-composición GPU costosa de backdrop-blur al hacer scroll táctil */
+  header.sticky,
+  nav.fixed,
+  thead.sticky {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 /* ==========================================================================
