@@ -1,0 +1,256 @@
+import { FleetUnit, TrafficCongestionLevel } from '../types';
+
+export interface ParsedTrackMeRow {
+  unitId: string;
+  interno: string;
+  patente: string;
+  demoraMinutos: number;
+  velocidadKmh: number;
+  tramoActual: string;
+  kmRecorridosTrackMe?: number;
+  adherenciaPct?: number;
+  lat?: number;
+  lng?: number;
+  nivelCongestion: TrafficCongestionLevel;
+  riskRelevo: boolean;
+}
+
+export interface TrackMeImportPreview {
+  matchedRows: ParsedTrackMeRow[];
+  unmatchedIdentifiers: string[];
+  delayedCount: number;
+  totalRowsRead: number;
+}
+
+function normalizeHeader(raw: string): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function normalizeInternoNumber(raw: unknown): string {
+  const digits = String(raw || '').replace(/[^\d]/g, '');
+  return digits;
+}
+
+function normalizePatente(raw: unknown): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function toFiniteNumber(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const cleaned = String(raw).replace(',', '.').replace(/[^\d.-]/g, '');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function pickField(
+  row: Record<string, unknown>,
+  aliases: string[],
+  excludeSubstrings: string[] = []
+): unknown {
+  const keys = Object.keys(row);
+  // 1. Coincidencia exacta primero
+  for (const alias of aliases) {
+    const exactKey = keys.find((k) => {
+      const norm = normalizeHeader(k);
+      return norm === alias && !excludeSubstrings.some((ex) => norm.includes(ex));
+    });
+    if (exactKey !== undefined && row[exactKey] !== undefined && row[exactKey] !== '') {
+      return row[exactKey];
+    }
+  }
+  // 2. Coincidencia parcial segura
+  for (const alias of aliases) {
+    const foundKey = keys.find((k) => {
+      const norm = normalizeHeader(k);
+      return norm.includes(alias) && !excludeSubstrings.some((ex) => norm.includes(ex));
+    });
+    if (foundKey !== undefined && row[foundKey] !== undefined && row[foundKey] !== '') {
+      return row[foundKey];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Parsea filas JSON provenientes de un reporte Excel/CSV de TrackMe (Red Bus Tucumán)
+ * y las empareja contra las unidades de flota existentes por Interno o Patente.
+ */
+export function parseTrackMeRowsFromJson(
+  rawRows: Record<string, unknown>[],
+  existingUnits: FleetUnit[]
+): TrackMeImportPreview {
+  const matchedRows: ParsedTrackMeRow[] = [];
+  const unmatchedIdentifiers: string[] = [];
+  const seenUnitIds = new Set<string>();
+
+  for (const row of rawRows) {
+    const rawInterno = pickField(row, ['interno', 'coche', 'movil', 'unidad', 'bus']);
+    const rawPatente = pickField(row, ['patente', 'dominio', 'placa', 'matricula']);
+
+    const internoDigits = normalizeInternoNumber(rawInterno);
+    const patenteNorm = normalizePatente(rawPatente);
+
+    if (!internoDigits && !patenteNorm) continue;
+
+    const matchedUnit = existingUnits.find((u) => {
+      const unitDigits = normalizeInternoNumber(u.interno);
+      const unitPatente = normalizePatente(u.patente);
+      return (
+        (internoDigits && unitDigits === internoDigits) ||
+        (patenteNorm && unitPatente === patenteNorm)
+      );
+    });
+
+    if (!matchedUnit) {
+      unmatchedIdentifiers.push(String(rawInterno || rawPatente || 'Desconocido'));
+      continue;
+    }
+
+    if (seenUnitIds.has(matchedUnit.id)) continue;
+    seenUnitIds.add(matchedUnit.id);
+
+    const rawDemora = pickField(row, ['demora', 'atraso', 'desvio', 'retraso', 'delay']);
+    const rawVelocidad = pickField(row, ['velocidad', 'vel', 'km/h', 'kmh', 'speed']);
+    const rawKm = pickField(
+      row,
+      ['km recorridos', 'kilometros', 'kilometro', 'odometro', 'recorrido', 'distancia', 'km'],
+      ['km/h', 'kmh', 'velocidad']
+    );
+    const rawAdherencia = pickField(row, ['adherencia', 'cumplimiento', 'puntualidad']);
+    const rawTramo = pickField(row, ['tramo', 'ubicacion', 'parada', 'cabecera', 'zona', 'calle']);
+    const rawLat = pickField(row, ['latitud', 'lat']);
+    const rawLng = pickField(row, ['longitud', 'lng', 'lon']);
+
+    const demoraMinutos = Math.max(0, Math.round(toFiniteNumber(rawDemora) ?? 0));
+    const velocidadKmh = Math.max(
+      0,
+      Math.round(toFiniteNumber(rawVelocidad) ?? matchedUnit.velocidadKmh)
+    );
+    const kmRecorridosTrackMe = toFiniteNumber(rawKm);
+    const adherenciaNum = toFiniteNumber(rawAdherencia);
+    const adherenciaPct =
+      adherenciaNum !== undefined ? Math.min(100, Math.max(0, Math.round(adherenciaNum))) : undefined;
+    const lat = toFiniteNumber(rawLat);
+    const lng = toFiniteNumber(rawLng);
+    const tramoActual = rawTramo ? String(rawTramo).trim() : matchedUnit.tramoActual;
+
+    let nivelCongestion: TrafficCongestionLevel = 'FLUIDO';
+    if (demoraMinutos >= 12) {
+      nivelCongestion = 'CONGESTION_CRITICA';
+    } else if (demoraMinutos >= 5) {
+      nivelCongestion = 'MODERADO';
+    }
+
+    matchedRows.push({
+      unitId: matchedUnit.id,
+      interno: matchedUnit.interno,
+      patente: matchedUnit.patente,
+      demoraMinutos,
+      velocidadKmh,
+      tramoActual,
+      kmRecorridosTrackMe,
+      adherenciaPct,
+      lat,
+      lng,
+      nivelCongestion,
+      riskRelevo: demoraMinutos >= 10,
+    });
+  }
+
+  return {
+    matchedRows,
+    unmatchedIdentifiers,
+    delayedCount: matchedRows.filter((r) => r.riskRelevo).length,
+    totalRowsRead: rawRows.length,
+  };
+}
+
+/**
+ * Aplica los datos parseados de TrackMe sobre la flota actual sin sobrescribir unidades en taller o reserva.
+ */
+export function applyTrackMeReportToFleet(
+  preview: TrackMeImportPreview,
+  existingUnits: FleetUnit[]
+): FleetUnit[] {
+  const byId = new Map<string, ParsedTrackMeRow>();
+  preview.matchedRows.forEach((r) => byId.set(r.unitId, r));
+  const nowLabel = new Date().toLocaleTimeString('es-AR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  return existingUnits.map((unit) => {
+    const update = byId.get(unit.id);
+    if (!update) return unit;
+
+    const nextEstado =
+      unit.estadoUnidad === 'EN_TALLER' || unit.estadoUnidad === 'RESERVA'
+        ? unit.estadoUnidad
+        : update.demoraMinutos >= 10
+        ? 'CON_DEMORA'
+        : 'EN_SERVICIO';
+
+    return {
+      ...unit,
+      demoraMinutos: update.demoraMinutos,
+      duracionTransitoRealMin: unit.duracionTeoricaMin + update.demoraMinutos,
+      velocidadKmh: update.velocidadKmh,
+      tramoActual: update.tramoActual,
+      nivelCongestion: update.nivelCongestion,
+      estadoUnidad: nextEstado,
+      lat: update.lat ?? unit.lat,
+      lng: update.lng ?? unit.lng,
+      kmRecorridosTrackMe: update.kmRecorridosTrackMe ?? unit.kmRecorridosTrackMe,
+      adherenciaPct: update.adherenciaPct ?? unit.adherenciaPct,
+      ultimaActualizacion: `TrackMe ${nowLabel}`,
+      ultimaSincTrackMe: nowLabel,
+    };
+  });
+}
+
+/**
+ * Lee un archivo Excel (.xlsx, .xls) o CSV exportado desde TrackMe usando SheetJS bajo demanda.
+ */
+export async function parseTrackMeExcelFile(
+  file: File,
+  existingUnits: FleetUnit[]
+): Promise<TrackMeImportPreview> {
+  const XLSX = await import('xlsx');
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    return { matchedRows: [], unmatchedIdentifiers: [], delayedCount: 0, totalRowsRead: 0 };
+  }
+  const sheet = workbook.Sheets[firstSheetName];
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+  return parseTrackMeRowsFromJson(rows, existingUnits);
+}
+
+/**
+ * Descarga una plantilla modelo (.xlsx) compatible con reportes de TrackMe.
+ */
+export async function downloadTrackMeTemplateExcel(fleetUnits: FleetUnit[]): Promise<void> {
+  const XLSX = await import('xlsx');
+  const rows = fleetUnits.slice(0, 8).map((u, idx) => ({
+    Interno: u.interno.replace(/[^\d]/g, '') || `${101 + idx}`,
+    Patente: u.patente,
+    Linea: u.linea,
+    'Demora (min)': idx === 1 ? 14 : idx === 3 ? 6 : 2,
+    'Velocidad (km/h)': idx === 1 ? 16 : 32,
+    'Km Recorridos': 185 + idx * 14,
+    'Adherencia (%)': idx === 1 ? 78 : 96,
+    'Tramo / Ubicación': u.tramoActual,
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Reporte TrackMe');
+  XLSX.writeFile(wb, 'Plantilla_Reporte_TrackMe_TurnoSmart.xlsx');
+}

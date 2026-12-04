@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   APIProvider,
   Map as GoogleMap,
@@ -24,6 +24,7 @@ import {
   MapPin,
   Plus,
   X,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   Employee,
@@ -32,6 +33,10 @@ import {
   MechanicalIncident,
   MechanicalSystemType,
 } from '../../types';
+
+const TrackMeImportModal = lazy(() =>
+  import('./TrackMeImportModal').then((m) => ({ default: m.TrackMeImportModal }))
+);
 
 interface FleetTrafficPanelProps {
   fleetUnits: FleetUnit[];
@@ -157,8 +162,9 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
   });
   const [isRecalculating, setIsRecalculating] = useState(false);
 
-  // Modal de reporte de falla mecánica
+  // Modal de reporte de falla mecánica y Modal de importación TrackMe
   const [showReportModal, setShowReportModal] = useState(false);
+  const [showTrackMeModal, setShowTrackMeModal] = useState(false);
   const [reportUnitId, setReportUnitId] = useState(fleetUnits[0]?.id || 'unit-101');
   const [reportSystem, setReportSystem] = useState<MechanicalSystemType>('FRENOS_NEUMATICA');
   const [reportPriority, setReportPriority] = useState<IncidentPriority>('ALTA_FIN_VUELTA');
@@ -288,6 +294,16 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTrackMeModal(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition-all active:scale-95"
+            title="Importar reporte Excel/CSV exportado desde TrackMe Red Bus"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Importar TrackMe (.xlsx)</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenApiKeyModal}
@@ -604,6 +620,21 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
                       </div>
 
                       <p className="text-[11px] text-slate-300 truncate">📍 {unit.tramoActual}</p>
+
+                      {(unit.kmRecorridosTrackMe !== undefined || unit.adherenciaPct !== undefined) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                          {unit.kmRecorridosTrackMe !== undefined && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/30 font-semibold tabular-nums">
+                              🛣️ {unit.kmRecorridosTrackMe} km
+                            </span>
+                          )}
+                          {unit.adherenciaPct !== undefined && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 font-semibold tabular-nums">
+                              🎯 {unit.adherenciaPct}% adherencia
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {unit.estadoUnidad !== 'RESERVA' && (
                         <div className="mt-2 pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-300">
@@ -989,6 +1020,17 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {showTrackMeModal && (
+        <Suspense fallback={null}>
+          <TrackMeImportModal
+            isOpen={showTrackMeModal}
+            onClose={() => setShowTrackMeModal(false)}
+            fleetUnits={fleetUnits}
+            onApplyFleetUnits={onUpdateFleetUnits}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -164,6 +164,9 @@ export interface FleetUnit {
   nivelCongestion: TrafficCongestionLevel;
   tramoActual: string; // Ej: "Av. Mate de Luna y Pellegrini"
   ultimaActualizacion: string;
+  kmRecorridosTrackMe?: number;
+  adherenciaPct?: number;
+  ultimaSincTrackMe?: string;
 }
 
 export type MechanicalSystemType =

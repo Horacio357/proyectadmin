@@ -21,6 +21,10 @@ import {
   applyBulkImportToState,
 } from './src/services/excelImport';
 import { processCopilotMessageSync } from './src/services/aiCopilotService';
+import {
+  parseTrackMeRowsFromJson,
+  applyTrackMeReportToFleet,
+} from './src/services/trackmeImport';
 
 console.log('--- Iniciando Verificación de Reglas y Lógica de Negocio ---');
 
@@ -207,7 +211,28 @@ assert.ok(
 );
 console.log('✓ Prueba 10 superada: Auditoría legal inter-mes detecta infracciones entre cierre de mes y día 1.');
 
+// 11. Prueba de Integración Excel/CSV TrackMe (Red Bus Tucumán)
+const trackMePreview = parseTrackMeRowsFromJson(
+  [
+    {
+      Interno: '101',
+      'Demora (min)': 14,
+      'Km Recorridos': 224,
+      'Adherencia (%)': 81,
+      Ubicacion: 'Diagonal Ruta 314 Km 6',
+    },
+  ],
+  INITIAL_FLEET_UNITS
+);
+assert.equal(trackMePreview.matchedRows.length, 1, 'Debe emparejar Interno 101 desde reporte TrackMe');
+assert.equal(trackMePreview.delayedCount, 1, 'Debe detectar 1 unidad con demora crítica >= 10 min');
+const updatedTrackMeFleet = applyTrackMeReportToFleet(trackMePreview, INITIAL_FLEET_UNITS);
+const syncedUnit101 = updatedTrackMeFleet.find((u) => u.id === INITIAL_FLEET_UNITS[0].id)!;
+assert.equal(syncedUnit101.demoraMinutos, 14);
+assert.equal(syncedUnit101.kmRecorridosTrackMe, 224);
+console.log('✓ Prueba 11 superada: Integrador Excel/CSV de TrackMe actualiza demoras, km y adherencia.');
+
 console.log('=============================================');
-console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (10/10)! ');
+console.log(' ¡TODAS LAS PRUEBAS DE NEGOCIO PASARON (11/11)! ');
 console.log('=============================================');
 
