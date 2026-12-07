@@ -39,9 +39,7 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processFile = async (file: File) => {
     setError(null);
     setIsLoading(true);
     setFileName(file.name);
@@ -49,7 +47,7 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
       const result = await parseTrackMeExcelFile(file, fleetUnits);
       if (result.matchedRows.length === 0) {
         setError(
-          'No se encontraron internos o patentes coincidentes con tu flota actual. Verifica las columnas "Interno" o "Patente".'
+          'No se detectaron columnas válidas de TrackMe. Asegúrate de incluir "Interno" (o "Patente") y "Demora".'
         );
       }
       setPreview(result);
@@ -63,6 +61,13 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processFile(file);
   };
 
   const handleConfirm = () => {
@@ -147,6 +152,12 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const dropped = e.dataTransfer.files?.[0];
+              if (dropped) void processFile(dropped);
+            }}
             disabled={isLoading}
             className="w-full p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50/70 dark:bg-slate-950/50 flex flex-col items-center justify-center gap-2 text-center transition-colors"
           >

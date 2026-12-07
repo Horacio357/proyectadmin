@@ -35,6 +35,11 @@ function normalizeInternoNumber(raw: unknown): string {
   return digits;
 }
 
+function digitsOrRaw(raw: unknown): string {
+  const d = normalizeInternoNumber(raw);
+  return d || String(raw || '').trim();
+}
+
 function normalizePatente(raw: unknown): string {
   return String(raw || '')
     .toUpperCase()
@@ -108,7 +113,47 @@ export function parseTrackMeRowsFromJson(
     });
 
     if (!matchedUnit) {
+      const label = rawInterno ? `Interno #${digitsOrRaw(rawInterno)}` : `Patente ${patenteNorm}`;
       unmatchedIdentifiers.push(String(rawInterno || rawPatente || 'Desconocido'));
+      // Permitir igualmente previsualizar/cargar internos reales nuevos de TrackMe
+      const syntheticId = `unit-trackme-${internoDigits || patenteNorm}`;
+      if (!seenUnitIds.has(syntheticId)) {
+        seenUnitIds.add(syntheticId);
+        const rawDemora = pickField(row, ['demora', 'atraso', 'desvio', 'retraso', 'delay']);
+        const rawVelocidad = pickField(row, ['velocidad', 'vel', 'km/h', 'kmh', 'speed']);
+        const rawKm = pickField(
+          row,
+          ['km recorridos', 'kilometros', 'kilometro', 'odometro', 'recorrido', 'distancia', 'km'],
+          ['km/h', 'kmh', 'velocidad']
+        );
+        const rawAdherencia = pickField(row, ['adherencia', 'cumplimiento', 'puntualidad']);
+        const rawTramo = pickField(row, ['tramo', 'ubicacion', 'parada', 'cabecera', 'zona', 'calle']);
+        const demoraMinutos = Math.max(0, Math.round(toFiniteNumber(rawDemora) ?? 0));
+        const velocidadKmh = Math.max(0, Math.round(toFiniteNumber(rawVelocidad) ?? 25));
+        const kmRecorridosTrackMe = toFiniteNumber(rawKm);
+        const adherenciaNum = toFiniteNumber(rawAdherencia);
+        const adherenciaPct =
+          adherenciaNum !== undefined
+            ? Math.min(100, Math.max(0, Math.round(adherenciaNum)))
+            : undefined;
+        matchedRows.push({
+          unitId: syntheticId,
+          interno: label,
+          patente: rawPatente ? String(rawPatente).trim() : 'S/D',
+          demoraMinutos,
+          velocidadKmh,
+          tramoActual: rawTramo ? String(rawTramo).trim() : 'Corredor TrackMe',
+          kmRecorridosTrackMe,
+          adherenciaPct,
+          nivelCongestion:
+            demoraMinutos >= 12
+              ? 'CONGESTION_CRITICA'
+              : demoraMinutos >= 5
+              ? 'MODERADO'
+              : 'FLUIDO',
+          riskRelevo: demoraMinutos >= 10,
+        });
+      }
       continue;
     }
 
@@ -215,21 +260,92 @@ export function applyTrackMeReportToFleet(
 }
 
 /**
+ * Lee un archivo Excel/CSV escaneando todas las hojas y las primeras 25 filas
+ * para detectar automáticamente en qué fila comienzan las cabeceras reales.
+ */
+export async function extractExcelRowsWithAutoHeader(
+  file: File,
+  headerKeywords: string[]
+): Promise<Record<string, unknown>[]> {
+  const XLSX = await import('xlsx');
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  if (!workbook.SheetNames.length) return [];
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: '',
+    });
+    if (!matrix.length) continue;
+
+    // Buscar la primera fila (entre 0 y 25) que contenga al menos 2 coincidencias o una clave principal
+    let headerRowIdx = -1;
+    const scanLimit = Math.min(matrix.length, 25);
+    for (let r = 0; r < scanLimit; r++) {
+      const rowCells = (matrix[r] || []).map((c) => normalizeHeader(String(c || '')));
+      const hits = rowCells.filter((cell) =>
+        cell && headerKeywords.some((kw) => cell === kw || cell.includes(kw))
+      ).length;
+      if (hits >= 2 || (hits >= 1 && rowCells.some((c) => c.includes('interno') || c.includes('patente')))) {
+        headerRowIdx = r;
+        break;
+      }
+    }
+
+    if (headerRowIdx === -1) {
+      // Fallback estándar a fila 0
+      const fallbackRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+        defval: '',
+      });
+      if (fallbackRows.length > 0) return fallbackRows;
+      continue;
+    }
+
+    const headers = (matrix[headerRowIdx] || []).map((h, idx) => {
+      const clean = String(h || '').trim();
+      return clean || `Col_${idx + 1}`;
+    });
+
+    const objects: Record<string, unknown>[] = [];
+    for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+      const rawRow = matrix[r] || [];
+      const hasAnyValue = rawRow.some((cell) => cell !== '' && cell !== null && cell !== undefined);
+      if (!hasAnyValue) continue;
+      const obj: Record<string, unknown> = {};
+      headers.forEach((h, idx) => {
+        obj[h] = rawRow[idx] ?? '';
+      });
+      objects.push(obj);
+    }
+
+    if (objects.length > 0) return objects;
+  }
+
+  return [];
+}
+
+/**
  * Lee un archivo Excel (.xlsx, .xls) o CSV exportado desde TrackMe usando SheetJS bajo demanda.
  */
 export async function parseTrackMeExcelFile(
   file: File,
   existingUnits: FleetUnit[]
 ): Promise<TrackMeImportPreview> {
-  const XLSX = await import('xlsx');
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array' });
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) {
-    return { matchedRows: [], unmatchedIdentifiers: [], delayedCount: 0, totalRowsRead: 0 };
-  }
-  const sheet = workbook.Sheets[firstSheetName];
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+  const rows = await extractExcelRowsWithAutoHeader(file, [
+    'interno',
+    'coche',
+    'movil',
+    'unidad',
+    'patente',
+    'dominio',
+    'demora',
+    'atraso',
+    'velocidad',
+    'km',
+    'adherencia',
+  ]);
   return parseTrackMeRowsFromJson(rows, existingUnits);
 }
 

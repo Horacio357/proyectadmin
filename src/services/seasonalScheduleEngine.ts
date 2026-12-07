@@ -1,4 +1,9 @@
 import { FleetUnit } from '../types';
+import {
+  applyTrackMeReportToFleet,
+  extractExcelRowsWithAutoHeader,
+  TrackMeImportPreview,
+} from './trackmeImport';
 
 export type SeasonalPeriod =
   | 'VERANO_RECESO'
@@ -198,3 +203,191 @@ export function recalibrateFleetTheoreticalTimes(
     };
   });
 }
+
+export interface ParsedTheoreticalRow {
+  unitId: string;
+  interno: string;
+  patente: string;
+  duracionTeoricaMin: number;
+  horarioSalida?: string;
+  horarioLlegada?: string;
+}
+
+function normalizeHeaderKey(raw: string): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function pickCol(row: Record<string, unknown>, aliases: string[]): unknown {
+  const keys = Object.keys(row);
+  for (const alias of aliases) {
+    const exact = keys.find((k) => normalizeHeaderKey(k) === alias);
+    if (exact !== undefined && row[exact] !== undefined && row[exact] !== '') return row[exact];
+  }
+  for (const alias of aliases) {
+    const partial = keys.find((k) => normalizeHeaderKey(k).includes(alias));
+    if (partial !== undefined && row[partial] !== undefined && row[partial] !== '') {
+      return row[partial];
+    }
+  }
+  return undefined;
+}
+
+function parseTimeToMinutes(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw === 'number' && raw >= 0 && raw < 1) {
+    return Math.round(raw * 24 * 60);
+  }
+  const match = String(raw).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return undefined;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+    return hh * 60 + mm;
+  }
+  return undefined;
+}
+
+/**
+ * Parsea la planilla de Horarios Teóricos Históricos de la empresa.
+ * Soporta duración directa en minutos ("Tiempo Teorico", "Duracion") o cálculo automático desde "Hora Salida" y "Hora Llegada".
+ */
+export function parseTheoreticalRowsFromJson(
+  rawRows: Record<string, unknown>[],
+  existingUnits: FleetUnit[]
+): ParsedTheoreticalRow[] {
+  const results: ParsedTheoreticalRow[] = [];
+  const seen = new Set<string>();
+
+  for (const row of rawRows) {
+    const rawInterno = pickCol(row, ['interno', 'coche', 'movil', 'unidad', 'bus']);
+    const rawPatente = pickCol(row, ['patente', 'dominio', 'placa', 'matricula']);
+    const digits = String(rawInterno || '').replace(/[^\d]/g, '');
+    const patNorm = String(rawPatente || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+
+    if (!digits && !patNorm) continue;
+
+    const unit = existingUnits.find((u) => {
+      const uDigits = u.interno.replace(/[^\d]/g, '');
+      const uPat = u.patente.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      return (digits && uDigits === digits) || (patNorm && uPat === patNorm);
+    });
+    const targetUnitId = unit ? unit.id : `unit-trackme-${digits || patNorm}`;
+    if (seen.has(targetUnitId)) continue;
+
+    const rawDuration = pickCol(row, [
+      'tiempo teorico',
+      'duracion teorica',
+      'vuelta teorica',
+      'duracion',
+      'teorico',
+      'minutos',
+    ]);
+    const rawSalida = pickCol(row, ['hora salida', 'salida', 'inicio']);
+    const rawLlegada = pickCol(row, ['hora llegada', 'llegada', 'fin']);
+
+    let duracionMin: number | undefined;
+    if (rawDuration !== undefined) {
+      const n = Number(String(rawDuration).replace(',', '.').replace(/[^\d.-]/g, ''));
+      if (Number.isFinite(n) && n > 0) duracionMin = Math.round(n);
+    }
+
+    if (duracionMin === undefined) {
+      const startMin = parseTimeToMinutes(rawSalida);
+      const endMin = parseTimeToMinutes(rawLlegada);
+      if (startMin !== undefined && endMin !== undefined) {
+        duracionMin = endMin >= startMin ? endMin - startMin : 24 * 60 - startMin + endMin;
+      }
+    }
+
+    if (!duracionMin || duracionMin <= 0) continue;
+
+    seen.add(targetUnitId);
+    results.push({
+      unitId: targetUnitId,
+      interno: unit ? unit.interno : `Interno #${digits || String(rawInterno || '').trim()}`,
+      patente: unit ? unit.patente : rawPatente ? String(rawPatente).trim() : 'S/D',
+      duracionTeoricaMin: duracionMin,
+      horarioSalida: rawSalida ? String(rawSalida).trim() : undefined,
+      horarioLlegada: rawLlegada ? String(rawLlegada).trim() : undefined,
+    });
+  }
+
+  return results;
+}
+
+export async function parseTheoreticalScheduleExcel(
+  file: File,
+  existingUnits: FleetUnit[]
+): Promise<ParsedTheoreticalRow[]> {
+  const rows = await extractExcelRowsWithAutoHeader(file, [
+    'interno',
+    'coche',
+    'movil',
+    'unidad',
+    'patente',
+    'tiempo',
+    'duracion',
+    'salida',
+    'llegada',
+    'teorico',
+  ]);
+  return parseTheoreticalRowsFromJson(rows, existingUnits);
+}
+
+export async function downloadTheoreticalTemplateExcel(fleetUnits: FleetUnit[]): Promise<void> {
+  const XLSX = await import('xlsx');
+  const rows = fleetUnits.slice(0, 8).map((u, idx) => ({
+    Interno: u.interno.replace(/[^\d]/g, '') || `${101 + idx}`,
+    Patente: u.patente,
+    Linea: u.linea,
+    'Hora Salida': '06:00',
+    'Hora Llegada': `06:${String(u.duracionTeoricaMin).padStart(2, '0')}`,
+    'Tiempo Teórico (min)': u.duracionTeoricaMin,
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Horarios Teoricos');
+  XLSX.writeFile(wb, 'Plantilla_Horarios_Teoricos_Empresa.xlsx');
+}
+
+/**
+ * Cruza la planilla de Horarios Teóricos de la empresa contra la planilla de TrackMe
+ * y devuelve la comparativa estacional + la flota lista para recalibrar.
+ */
+export function contrastTwoSpreadsheets(params: {
+  theoreticalRows: ParsedTheoreticalRow[];
+  trackMePreview: TrackMeImportPreview;
+  fleetUnits: FleetUnit[];
+  season: SeasonalPeriod;
+}): {
+  summary: FleetSeasonalComparisonSummary;
+  mergedFleetUnits: FleetUnit[];
+} {
+  const { theoreticalRows, trackMePreview, fleetUnits, season } = params;
+  const theoById = new Map<string, ParsedTheoreticalRow>();
+  theoreticalRows.forEach((r) => theoById.set(r.unitId, r));
+
+  // 1. Aplicar primero las demoras reales y métricas de TrackMe
+  const withTrackMe = applyTrackMeReportToFleet(trackMePreview, fleetUnits);
+
+  // 2. Sobrescribir duracionTeoricaMin con la planilla Teórica subida y recalcular duracionTransitoRealMin
+  const mergedFleetUnits = withTrackMe.map((unit) => {
+    const theo = theoById.get(unit.id);
+    if (!theo) return unit;
+    return {
+      ...unit,
+      duracionTeoricaMin: theo.duracionTeoricaMin,
+      duracionTransitoRealMin: theo.duracionTeoricaMin + unit.demoraMinutos,
+    };
+  });
+
+  const summary = compareHistoricalVsRealSchedules(mergedFleetUnits, season);
+  return { summary, mergedFleetUnits };
+}
+

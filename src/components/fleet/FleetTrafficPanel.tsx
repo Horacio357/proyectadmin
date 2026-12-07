@@ -26,6 +26,7 @@ import {
   X,
   FileSpreadsheet,
   Calendar,
+  ArrowLeftRight,
 } from 'lucide-react';
 import {
   Employee,
@@ -35,6 +36,7 @@ import {
   MechanicalSystemType,
 } from '../../types';
 import { TrackMeImportModal } from './TrackMeImportModal';
+import { DualScheduleContrastModal } from './DualScheduleContrastModal';
 import {
   compareHistoricalVsRealSchedules,
   detectSeasonalPeriodFromMonth,
@@ -170,6 +172,7 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
   // Modal de reporte de falla mecánica y Modal de importación TrackMe
   const [showReportModal, setShowReportModal] = useState(false);
   const [showTrackMeModal, setShowTrackMeModal] = useState(false);
+  const [showDualContrastModal, setShowDualContrastModal] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<SeasonalPeriod>(() =>
     detectSeasonalPeriodFromMonth(new Date().getMonth() + 1)
   );
@@ -311,6 +314,16 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowDualContrastModal(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition-all active:scale-95"
+            title="Subir planilla de Horarios Teóricos + planilla de TrackMe para contrastarlas"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span>Contrastar Teórico vs. TrackMe</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowTrackMeModal(true)}
@@ -1158,6 +1171,17 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
         onClose={() => setShowTrackMeModal(false)}
         fleetUnits={fleetUnits}
         onApplyFleetUnits={onUpdateFleetUnits}
+      />
+
+      <DualScheduleContrastModal
+        isOpen={showDualContrastModal}
+        onClose={() => setShowDualContrastModal(false)}
+        fleetUnits={fleetUnits}
+        initialSeason={selectedSeason}
+        onApplyFleetUnits={(updatedUnits, seasonUsed) => {
+          setSelectedSeason(seasonUsed);
+          onUpdateFleetUnits(updatedUnits);
+        }}
       />
     </div>
   );
