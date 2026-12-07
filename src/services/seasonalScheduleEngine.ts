@@ -321,6 +321,139 @@ export function parseTheoreticalRowsFromJson(
   return results;
 }
 
+/**
+ * Parsea planillas matriciales reales de horarios de línea (como "TAFI VIEJO NUEVO.xlsx"),
+ * donde las columnas son los Servicios/Coches (1, 2, 3, ..., K. 1, LOMAS) y las filas son paradas con horas en fracción de día.
+ */
+export function parseMatrixTimetableFromSheetMatrix(
+  matrix: unknown[][],
+  existingUnits: FleetUnit[]
+): ParsedTheoreticalRow[] {
+  if (!matrix.length) return [];
+
+  // 1. Buscar la fila de cabecera con los números de servicio/coche (ej. 1, 2, 3, 4, 5...)
+  let headerRowIdx = -1;
+  let serviceCols: { colIdx: number; label: string; numericId: number | null }[] = [];
+
+  for (let r = 0; r < Math.min(matrix.length, 12); r++) {
+    const row = matrix[r] || [];
+    const candidates: { colIdx: number; label: string; numericId: number | null }[] = [];
+    for (let c = 1; c < row.length; c++) {
+      const val = String(row[c] ?? '').trim();
+      if (!val) continue;
+      const isNum = /^\d{1,3}$/.test(val);
+      const isServiceTag = /^(k\.?\s*\d+|lomas|serv)/i.test(val);
+      if (isNum || isServiceTag) {
+        candidates.push({
+          colIdx: c,
+          label: val,
+          numericId: isNum ? Number(val) : null,
+        });
+      }
+    }
+    if (candidates.length >= 3) {
+      headerRowIdx = r;
+      serviceCols = candidates;
+      break;
+    }
+  }
+
+  if (headerRowIdx === -1 || serviceCols.length === 0) return [];
+
+  // 2. Detectar columna de nombres de paradas (usualmente col 1 o col 0)
+  let stopColIdx = 1;
+  for (let c = 0; c <= 2; c++) {
+    let textCount = 0;
+    for (let r = headerRowIdx + 1; r < Math.min(matrix.length, headerRowIdx + 20); r++) {
+      const val = String(matrix[r]?.[c] ?? '').trim();
+      if (val && isNaN(Number(val))) textCount++;
+    }
+    if (textCount >= 3) {
+      stopColIdx = c;
+      break;
+    }
+  }
+
+  const results: ParsedTheoreticalRow[] = [];
+
+  for (const svc of serviceCols) {
+    const points: { stop: string; min: number }[] = [];
+    for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+      const stopName = String(matrix[r]?.[stopColIdx] ?? '').trim().toUpperCase();
+      const timeMin = parseTimeToMinutes(matrix[r]?.[svc.colIdx]);
+      if (timeMin !== undefined) {
+        points.push({ stop: stopName, min: timeMin });
+      }
+    }
+
+    if (points.length < 2) continue;
+
+    // Calcular duración promedio de media vuelta entre cabeceras (TERMINAL <-> TAFI VIEJO / PERU NORTE)
+    const legDurations: number[] = [];
+    let legStartMin: number | null = null;
+    let legStartType: 'TERMINAL' | 'TAFI' | null = null;
+
+    for (const pt of points) {
+      const isTerminal = pt.stop.includes('TERMINAL');
+      const isTafi = pt.stop.includes('TAFI') || pt.stop.includes('PERU NORTE');
+
+      if (!isTerminal && !isTafi) continue;
+      const currentType = isTerminal ? 'TERMINAL' : 'TAFI';
+
+      if (legStartMin === null || legStartType === currentType) {
+        legStartMin = pt.min;
+        legStartType = currentType;
+      } else {
+        const diff = pt.min >= legStartMin ? pt.min - legStartMin : 24 * 60 - legStartMin + pt.min;
+        if (diff >= 20 && diff <= 120) {
+          legDurations.push(diff);
+        }
+        legStartMin = pt.min;
+        legStartType = currentType;
+      }
+    }
+
+    let avgLegMin: number | undefined;
+    if (legDurations.length > 0) {
+      avgLegMin = Math.round(legDurations.reduce((a, b) => a + b, 0) / legDurations.length);
+    } else {
+      const first = points[0].min;
+      const last = points[Math.min(points.length - 1, 8)].min;
+      const diff = last >= first ? last - first : 24 * 60 - first + last;
+      if (diff >= 15 && diff <= 120) avgLegMin = diff;
+    }
+
+    if (!avgLegMin) continue;
+
+    // Emparejar con existingUnits (por número exacto o mapeando Servicio 1..N -> Interno #101..#10N)
+    let matchedUnit = svc.numericId
+      ? existingUnits.find(
+          (u) =>
+            u.interno.replace(/[^\d]/g, '') === String(svc.numericId) ||
+            u.interno.replace(/[^\d]/g, '') === String(100 + svc.numericId!)
+        )
+      : undefined;
+
+    if (!matchedUnit && svc.numericId && svc.numericId >= 1 && svc.numericId <= existingUnits.length) {
+      matchedUnit = existingUnits[svc.numericId - 1];
+    }
+
+    const firstPt = points[0];
+    const unitId = matchedUnit ? matchedUnit.id : `unit-svc-${svc.label.replace(/\s+/g, '_')}`;
+    if (results.some((r) => r.unitId === unitId)) continue;
+
+    results.push({
+      unitId,
+      interno: matchedUnit ? matchedUnit.interno : `Servicio ${svc.label}`,
+      patente: matchedUnit ? matchedUnit.patente : `Línea 131 (${svc.label})`,
+      duracionTeoricaMin: avgLegMin,
+      horarioSalida: `${String(Math.floor(firstPt.min / 60)).padStart(2, '0')}:${String(firstPt.min % 60).padStart(2, '0')}`,
+    });
+  }
+
+  return results;
+}
+
 export async function parseTheoreticalScheduleExcel(
   file: File,
   existingUnits: FleetUnit[]
@@ -337,7 +470,23 @@ export async function parseTheoreticalScheduleExcel(
     'llegada',
     'teorico',
   ]);
-  return parseTheoreticalRowsFromJson(rows, existingUnits);
+  const tabular = parseTheoreticalRowsFromJson(rows, existingUnits);
+  if (tabular.length > 0) return tabular;
+
+  // Fallback a planilla matricial de horarios por servicio (ej. TAFI VIEJO NUEVO.xlsx)
+  const XLSX = await import('xlsx');
+  const buffer = await file.arrayBuffer();
+  const wb = XLSX.read(buffer, { type: 'array' });
+  for (const sheetName of wb.SheetNames) {
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sheetName], {
+      header: 1,
+      defval: '',
+    });
+    const parsedMatrix = parseMatrixTimetableFromSheetMatrix(matrix, existingUnits);
+    if (parsedMatrix.length > 0) return parsedMatrix;
+  }
+
+  return [];
 }
 
 export async function downloadTheoreticalTemplateExcel(fleetUnits: FleetUnit[]): Promise<void> {
