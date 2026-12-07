@@ -9,6 +9,11 @@ import {
 } from '../types';
 import { getDaysInMonth, MONTH_NAMES, POSITION_CONFIG } from '../data/constants';
 import { auditEmployeeRoster, getEmployeeDocumentSummary } from './legalEngine';
+import {
+  compareHistoricalVsRealSchedules,
+  detectSeasonalPeriodFromMonth,
+  FleetSeasonalComparisonSummary,
+} from './seasonalScheduleEngine';
 
 export interface StaffReportRow {
   id: string;
@@ -93,6 +98,7 @@ export interface ExecutiveReportAnalytics {
   staffRows: StaffReportRow[];
   fleetRows: FleetReportRow[];
   urgentDocs: UrgentDocumentReportRow[];
+  seasonalComparison: FleetSeasonalComparisonSummary;
 }
 
 const SYSTEM_LABELS: Record<MechanicalSystemType, string> = {
@@ -261,5 +267,9 @@ export function buildExecutiveReportAnalytics(params: {
     staffRows,
     fleetRows,
     urgentDocs,
+    seasonalComparison: compareHistoricalVsRealSchedules(
+      fleetUnits,
+      detectSeasonalPeriodFromMonth(roster.mes)
+    ),
   };
 }

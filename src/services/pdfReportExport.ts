@@ -184,6 +184,42 @@ export async function exportExecutivePdfReport(
       styles: { fontSize: 8, cellPadding: 2 },
       headStyles: { fillColor: [217, 119, 6], textColor: 255 },
     });
+
+    cursorY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? cursorY) + 8;
+    if (cursorY > 235) {
+      doc.addPage();
+      cursorY = 18;
+    }
+
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      `Contrastación Teórico Histórico vs. Real (${analytics.seasonalComparison.season.label})`,
+      14,
+      cursorY
+    );
+    cursorY += 3;
+
+    autoTable(doc, {
+      startY: cursorY,
+      head: [['Unidad', 'Teórico Viejo', 'Real Medido', 'Sugerido Época', 'Brecha', 'Estado']],
+      body: analytics.seasonalComparison.comparisons.map((c) => [
+        c.interno,
+        `${c.teoricoHistoricoMin} min`,
+        `${c.realMedidoMin} min`,
+        `${c.sugeridoEstacionalMin} min`,
+        `+${c.brechaMin}m (${c.brechaPct}%)`,
+        c.status === 'SUBESTIMADO_CRONICO'
+          ? 'Desactualizado'
+          : c.status === 'AJUSTE_LEVE'
+          ? 'Ajuste Leve'
+          : 'En Rango',
+      ]),
+      theme: 'striped',
+      styles: { fontSize: 7.5, cellPadding: 2 },
+      headStyles: { fillColor: [79, 70, 229], textColor: 255 },
+    });
   }
 
   const fileSuffix =

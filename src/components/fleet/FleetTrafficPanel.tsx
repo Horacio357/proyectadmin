@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   APIProvider,
   Map as GoogleMap,
@@ -25,6 +25,7 @@ import {
   Plus,
   X,
   FileSpreadsheet,
+  Calendar,
 } from 'lucide-react';
 import {
   Employee,
@@ -34,6 +35,13 @@ import {
   MechanicalSystemType,
 } from '../../types';
 import { TrackMeImportModal } from './TrackMeImportModal';
+import {
+  compareHistoricalVsRealSchedules,
+  detectSeasonalPeriodFromMonth,
+  recalibrateFleetTheoreticalTimes,
+  SEASON_CONFIG,
+  SeasonalPeriod,
+} from '../../services/seasonalScheduleEngine';
 
 interface FleetTrafficPanelProps {
   fleetUnits: FleetUnit[];
@@ -162,6 +170,18 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
   // Modal de reporte de falla mecánica y Modal de importación TrackMe
   const [showReportModal, setShowReportModal] = useState(false);
   const [showTrackMeModal, setShowTrackMeModal] = useState(false);
+  const [selectedSeason, setSelectedSeason] = useState<SeasonalPeriod>(() =>
+    detectSeasonalPeriodFromMonth(new Date().getMonth() + 1)
+  );
+  const seasonalSummary = useMemo(
+    () =>
+      compareHistoricalVsRealSchedules(
+        fleetUnits,
+        selectedSeason,
+        liveRouteStats.durationMin
+      ),
+    [fleetUnits, selectedSeason, liveRouteStats.durationMin]
+  );
   const [reportUnitId, setReportUnitId] = useState(fleetUnits[0]?.id || 'unit-101');
   const [reportSystem, setReportSystem] = useState<MechanicalSystemType>('FRENOS_NEUMATICA');
   const [reportPriority, setReportPriority] = useState<IncidentPriority>('ALTA_FIN_VUELTA');
@@ -387,6 +407,120 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
           <span className="text-[11px] text-slate-500 block mt-1">
             {mechanics.length} mecánicos homologados en guardia
           </span>
+        </div>
+      </div>
+
+      {/* Contrastación: Horarios Teóricos Históricos vs. Tránsito Real por Época del Año */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-card space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <span className="p-2.5 rounded-2xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/20 shrink-0">
+              <Calendar className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+            </span>
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                Contrastación: Horario Teórico Histórico vs. Tránsito Real ({seasonalSummary.season.label})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {seasonalSummary.season.description} • Teórico promedio:{' '}
+                <strong>{seasonalSummary.promedioTeoricoHistoricoMin} min</strong> vs. Sugerido estacional:{' '}
+                <strong className="text-indigo-600 dark:text-indigo-400">
+                  {seasonalSummary.promedioSugeridoEstacionalMin} min
+                </strong>{' '}
+                (brecha +{seasonalSummary.brechaPromedioMin} min).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(Object.keys(SEASON_CONFIG) as SeasonalPeriod[]).map((seasonKey) => {
+              const def = SEASON_CONFIG[seasonKey];
+              const isSelected = selectedSeason === seasonKey;
+              return (
+                <button
+                  key={seasonKey}
+                  type="button"
+                  onClick={() => setSelectedSeason(seasonKey)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-300'
+                  }`}
+                >
+                  {def.shortLabel} ({def.monthsLabel})
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                const recalibrated = recalibrateFleetTheoreticalTimes(
+                  fleetUnits,
+                  seasonalSummary.comparisons
+                );
+                onUpdateFleetUnits(recalibrated);
+              }}
+              disabled={seasonalSummary.brechaPromedioMin <= 0}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold shadow-xs transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed"
+              title="Actualizar la duración teórica base de las unidades según la época del año"
+            >
+              Recalibrar Tiempos Teóricos
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto border border-slate-200/80 dark:border-slate-800 rounded-2xl">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th className="p-2.5 font-bold">Unidad</th>
+                <th className="p-2.5 font-bold">Teórico Histórico</th>
+                <th className="p-2.5 font-bold">Real Medido</th>
+                <th className="p-2.5 font-bold">Sugerido {seasonalSummary.season.shortLabel}</th>
+                <th className="p-2.5 font-bold">Brecha</th>
+                <th className="p-2.5 font-bold">Diagnóstico</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {seasonalSummary.comparisons.map((c) => (
+                <tr key={c.unitId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <td className="p-2.5 font-extrabold text-slate-900 dark:text-white">
+                    {c.interno} <span className="text-slate-400 font-normal">({c.patente})</span>
+                  </td>
+                  <td className="p-2.5 font-mono text-slate-600 dark:text-slate-300">
+                    {c.teoricoHistoricoMin} min
+                  </td>
+                  <td className="p-2.5 font-mono font-bold text-slate-900 dark:text-white">
+                    {c.realMedidoMin} min
+                  </td>
+                  <td className="p-2.5 font-mono font-extrabold text-indigo-600 dark:text-indigo-400">
+                    {c.sugeridoEstacionalMin} min
+                  </td>
+                  <td className="p-2.5 font-mono font-bold">
+                    +{c.brechaMin} min ({c.brechaPct}%)
+                  </td>
+                  <td className="p-2.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        c.status === 'SUBESTIMADO_CRONICO'
+                          ? 'bg-rose-600 text-white'
+                          : c.status === 'AJUSTE_LEVE'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {c.status === 'SUBESTIMADO_CRONICO'
+                        ? 'Teórico Desactualizado'
+                        : c.status === 'AJUSTE_LEVE'
+                        ? 'Ajuste Leve'
+                        : 'En Rango'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
