@@ -1,5 +1,5 @@
-const CACHE_NAME = 'turnosmart-static-v1';
-const STATIC_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const CACHE_NAME = 'turnosmart-static-v2';
+const STATIC_ASSETS = ['/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,13 +22,18 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Nunca interceptar APIs externas (Telegram, Gemini, Google Maps)
   if (url.origin !== self.location.origin) return;
+
+  // Nunca cachear index.html ni navegaciones HTML para recibir siempre la última versión de Vercel
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(fetch(request).catch(() => caches.match('/index.html')));
+    return;
+  }
 
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.status === 200) {
+        if (response && response.status === 200 && url.pathname.startsWith('/assets/')) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         }
