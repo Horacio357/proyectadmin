@@ -17,6 +17,11 @@ import {
   getEmployeeDocumentSummary,
 } from './legalEngine';
 import { storageService } from './storageService';
+import {
+  compareHistoricalVsRealSchedules,
+  detectSeasonalPeriodFromMonth,
+  SeasonalPeriod,
+} from './seasonalScheduleEngine';
 
 export type CopilotAction =
   | {
@@ -71,6 +76,10 @@ export type CopilotAction =
       employeeId: string;
       employeeName: string;
       descripcion: string;
+    }
+  | {
+      type: 'RECALIBRATE_FLEET_TIMES';
+      season: SeasonalPeriod;
     }
   | {
       type: 'UNDO_LAST_CHANGE';
@@ -957,6 +966,72 @@ export function processCopilotMessageSync(
     };
   }
 
+  // 15. COMANDO: CONTRASTACIÓN TEÓRICO VS. TRACKME POR ÉPOCA DEL AÑO (/contrastacion /estacional /horarios)
+  if (
+    q === '/contrastacion' ||
+    q === '/estacional' ||
+    q === '/horarios' ||
+    q.includes('contrastar') ||
+    q.includes('contrastacion') ||
+    q.includes('teorico vs') ||
+    q.includes('teórico vs') ||
+    q.includes('brecha') ||
+    q.includes('tiempos de vuelta') ||
+    q.includes('recalibrar') ||
+    q.includes('epoca del ano')
+  ) {
+    let season: SeasonalPeriod = detectSeasonalPeriodFromMonth(roster.mes);
+    if (q.includes('verano') || q.includes('enero') || q.includes('febrero')) {
+      season = 'VERANO_RECESO';
+    } else if (q.includes('invierno') || q.includes('julio')) {
+      season = 'VACACIONES_INVIERNO';
+    } else if (q.includes('diciembre') || q.includes('fiestas')) {
+      season = 'FIESTAS_DICIEMBRE';
+    } else if (q.includes('lectivo') || q.includes('escolar')) {
+      season = 'CICLO_LECTIVO';
+    }
+
+    const summary = compareHistoricalVsRealSchedules(fleetUnits, season);
+
+    if ((q.includes('recalibrar') || q.includes('aplicar')) && currentUser.role === 'SUPER_ADMIN') {
+      return {
+        replyText:
+          `⚡ **Tiempos Teóricos Recalibrados (${summary.season.label}):**\n` +
+          `• Se actualizó la duración base de la flota de **${summary.promedioTeoricoHistoricoMin} min** a **${summary.promedioSugeridoEstacionalMin} min** promedio.\n` +
+          `• Esto ajusta las demoras estructurales para la época **${summary.season.shortLabel} (${summary.season.monthsLabel})**.`,
+        executedAction: {
+          type: 'RECALIBRATE_FLEET_TIMES',
+          season,
+        },
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const gapLines = summary.comparisons.slice(0, 8).map(
+      (c) =>
+        `• ${c.status === 'SUBESTIMADO_CRONICO' ? '🔴' : c.status === 'AJUSTE_LEVE' ? '🟡' : '🟢'} **${c.interno}**: Teórico **${c.teoricoHistoricoMin}m** vs. Real **${c.realMedidoMin}m** → Sugerido **${c.sugeridoEstacionalMin}m** (+${c.brechaMin}m)`
+    );
+
+    return {
+      replyText:
+        `📊 **Contrastación Teórico Histórico vs. Real (${summary.season.label}):**\n` +
+        `• **Promedio Teórico Empresa:** ${summary.promedioTeoricoHistoricoMin} min\n` +
+        `• **Promedio Real Medido:** ${summary.promedioRealMedidoMin} min\n` +
+        `• **Sugerido para ${summary.season.shortLabel}:** ${summary.promedioSugeridoEstacionalMin} min (brecha **+${summary.brechaPromedioMin} min** • ${summary.unidadesSubestimadasCount} coches desactualizados)\n\n` +
+        `${gapLines.join('\n')}`,
+      suggestedButtons:
+        currentUser.role === 'SUPER_ADMIN' && summary.brechaPromedioMin > 0
+          ? [
+              {
+                label: `⚡ Recalibrar flota a ${summary.season.shortLabel}`,
+                promptToSend: `Recalibrar horarios para ${summary.season.shortLabel}`,
+              },
+            ]
+          : undefined,
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
   return null;
 }
 
@@ -986,6 +1061,10 @@ export async function processCopilotMessage(
       const ai = new GoogleGenAI({ apiKey: effectiveKey });
       const audit = auditEntireRoster(context.employees, context.roster);
       const activeOps = context.employees.filter((e) => e.role === 'OPERATIVO' && e.activo);
+      const seasonal = compareHistoricalVsRealSchedules(
+        context.fleetUnits,
+        detectSeasonalPeriodFromMonth(context.roster.mes)
+      );
 
       const systemInstruction = `Eres el Copiloto Operativo de TurnoSmart Enterprise (conectado vía Web y Telegram) para una empresa de transporte público en Tucumán, Argentina.
 Responde en español conciso, claro y orientado a la acción.
@@ -996,7 +1075,8 @@ Contexto actual (${MONTH_NAMES[context.roster.mes - 1]} ${context.roster.anio}, 
 - Auditoría Legal LCT 20.744: ${audit.totalViolations} infracciones, ${audit.totalWarnings} alertas.
 - Solicitudes pendientes: ${context.suggestions.filter((s) => s.estado === 'PENDIENTE').length}.
 - Órdenes de taller abiertas: ${context.incidents.filter((i) => i.estado !== 'RESUELTA').length}.
-- Flota y TrackMe: ${context.fleetUnits.map((u) => `${u.interno} (${u.estadoUnidad}, +${u.demoraMinutos}m${u.kmRecorridosTrackMe !== undefined ? `, ${u.kmRecorridosTrackMe}km` : ''}${u.adherenciaPct !== undefined ? `, ${u.adherenciaPct}% adh` : ''})`).join(', ')}.`;
+- Contrastación Estacional (${seasonal.season.label}): Teórico prom. ${seasonal.promedioTeoricoHistoricoMin}m vs. Real prom. ${seasonal.promedioRealMedidoMin}m → Sugerido ${seasonal.promedioSugeridoEstacionalMin}m (brecha +${seasonal.brechaPromedioMin}m).
+- Flota y TrackMe: ${context.fleetUnits.map((u) => `${u.interno} (${u.estadoUnidad}, Teórico ${u.duracionTeoricaMin}m, +${u.demoraMinutos}m${u.kmRecorridosTrackMe !== undefined ? `, ${u.kmRecorridosTrackMe}km` : ''}${u.adherenciaPct !== undefined ? `, ${u.adherenciaPct}% adh` : ''})`).join(', ')}.`;
 
       const interaction = await ai.interactions.create({
         model: 'gemini-3.8-flash',

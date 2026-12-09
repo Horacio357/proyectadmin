@@ -44,4 +44,12 @@ describe('aiCopilotService - Comandos Telegram y Operación Completa', () => {
     expect(infRes?.replyText).toContain('Auditoría Legal');
     expect(flotaRes?.replyText).toContain('Resumen de Flota');
   });
+
+  it('responde /contrastacion y ejecuta recalibrar horarios', () => {
+    const contrastRes = processCopilotMessageSync('/contrastacion diciembre', ctx);
+    expect(contrastRes?.replyText).toContain('Contrastación Teórico Histórico vs. Real');
+
+    const recalRes = processCopilotMessageSync('Recalibrar horarios para diciembre', ctx);
+    expect(recalRes?.executedAction?.type).toBe('RECALIBRATE_FLEET_TIMES');
+  });
 });

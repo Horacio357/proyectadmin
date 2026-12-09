@@ -34,6 +34,10 @@ import {
 } from './services/aiCopilotService';
 import { exportRosterToExcel } from './services/excelExport';
 import { applyBulkImportToState, BulkImportPreviewResult } from './services/excelImport';
+import {
+  compareHistoricalVsRealSchedules,
+  recalibrateFleetTheoreticalTimes,
+} from './services/seasonalScheduleEngine';
 import { getDaysInMonth, MONTH_NAMES, SHIFTS } from './data/constants';
 
 const EmployeePortal = lazy(() =>
@@ -1153,6 +1157,12 @@ export const App: React.FC = () => {
       }
       case 'DISPATCH_RESERVE_UNIT': {
         handleDispatchReserveUnit(action.delayedUnitId, action.reserveUnitId);
+        break;
+      }
+      case 'RECALIBRATE_FLEET_TIMES': {
+        const summary = compareHistoricalVsRealSchedules(fleetUnits, action.season);
+        const recalibrated = recalibrateFleetTheoreticalTimes(fleetUnits, summary.comparisons);
+        handleUpdateFleetUnits(recalibrated);
         break;
       }
       case 'CREATE_FRANCO_REQUEST': {
