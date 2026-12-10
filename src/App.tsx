@@ -355,12 +355,20 @@ export const App: React.FC = () => {
     [tutorialPhase, missionIndex, tutorialProgress, showToast, prepareTutorialContext]
   );
 
-  // Auto-completar Misión 3 en cuanto el usuario abre la pestaña de Auditoría Legal
+  // Auto-completar misiones de navegación y herramientas en cuanto el usuario las abre
   useEffect(() => {
-    if (tutorialPhase === 'active' && activeTab === 'audit') {
-      completeMission('audit_view', 550);
-    }
+    if (tutorialPhase !== 'active') return;
+    if (activeTab === 'audit') completeMission('audit_view', 550);
+    else if (activeTab === 'fleet') completeMission('fleet_view', 550);
+    else if (activeTab === 'staff') completeMission('staff_view', 550);
+    else if (activeTab === 'reports') completeMission('reports_view', 550);
   }, [tutorialPhase, activeTab, completeMission]);
+
+  useEffect(() => {
+    if (tutorialPhase === 'active' && isTelegramCopilotOpen) {
+      completeMission('copilot_view', 550);
+    }
+  }, [tutorialPhase, isTelegramCopilotOpen, completeMission]);
 
   const handleOpenTutorial = () => {
     setIsAIOptimizerOpen(false);

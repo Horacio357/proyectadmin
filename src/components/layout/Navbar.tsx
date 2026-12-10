@@ -369,6 +369,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {onOpenTelegramCopilot && (
             <button
               type="button"
+              data-tour="telegram-copilot-trigger"
               onClick={onOpenTelegramCopilot}
               className="relative flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-[#0088cc] hover:bg-sky-600 text-white text-xs font-bold shadow-sm shadow-sky-600/20 transition-all duration-150 active:scale-95 flex-shrink-0"
               title="Abrir Copiloto IA Operativo y Bot de Telegram en Vivo"
@@ -465,6 +466,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               type="button"
+              data-tour="tab-fleet"
               onClick={() => onSelectTab('fleet')}
               className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'fleet'
@@ -524,6 +526,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               type="button"
+              data-tour="tab-staff"
               onClick={() => onSelectTab('staff')}
               className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'staff'
@@ -543,6 +546,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <button
               type="button"
+              data-tour="tab-reports"
               onClick={() => onSelectTab('reports')}
               className={`flex items-center gap-1.5 lg:gap-2 px-3 lg:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-98 ${
                 activeTab === 'reports'
@@ -762,6 +766,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                 <button
                   type="button"
+                  data-tour="tab-fleet"
                   onClick={() => handleTabClick('fleet')}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
                     activeTab === 'fleet'
@@ -824,6 +829,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                 <button
                   type="button"
+                  data-tour="tab-staff"
                   onClick={() => handleTabClick('staff')}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
                     activeTab === 'staff'
@@ -844,6 +850,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                 <button
                   type="button"
+                  data-tour="tab-reports"
                   onClick={() => handleTabClick('reports')}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-98 ${
                     activeTab === 'reports'

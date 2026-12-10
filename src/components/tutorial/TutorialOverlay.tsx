@@ -20,11 +20,21 @@ export type TutorialMissionId =
   | 'matrix_edit'
   | 'audit_view'
   | 'ai_optimize'
-  | 'requests_resolve';
+  | 'fleet_view'
+  | 'requests_resolve'
+  | 'staff_view'
+  | 'reports_view'
+  | 'copilot_view';
+
+export type TutorialChapter =
+  | 'Cabina & Diagramación'
+  | 'Legal, IA & Tránsito'
+  | 'RR.HH., Informes & Chat IA';
 
 export interface TutorialMission {
   id: TutorialMissionId;
   number: number;
+  chapter: TutorialChapter;
   title: string;
   subtitle: string;
   objective: string;
@@ -37,16 +47,18 @@ export const TUTORIAL_MISSIONS: TutorialMission[] = [
   {
     id: 'theme',
     number: 1,
+    chapter: 'Cabina & Diagramación',
     title: 'Calibrar Modo Visual',
     subtitle: 'Cabina Diurna & Nocturna',
     objective: 'Haz clic en "Noche" o "Día" en el selector superior para alternar el entorno visual.',
     xp: 100,
     targetSelector: '[data-tour="theme-switcher"]',
-    hint: 'El sistema arranca en Modo Día optimizado para oficina; puedes pasar a Modo Noche cuando operes en guardia nocturna.',
+    hint: 'El sistema arranca en Modo Día optimizado para oficina; puedes pasar a Modo Noche en guardia nocturna.',
   },
   {
     id: 'matrix_edit',
     number: 2,
+    chapter: 'Cabina & Diagramación',
     title: 'Comando Táctico de Grilla',
     subtitle: 'Asignación Directa de Turnos',
     objective: 'Haz clic en la celda/selector iluminado y cambia el turno del empleado (M, T, N o F).',
@@ -57,32 +69,79 @@ export const TUTORIAL_MISSIONS: TutorialMission[] = [
   {
     id: 'audit_view',
     number: 3,
+    chapter: 'Legal, IA & Tránsito',
     title: 'Radar de Riesgo Laboral',
     subtitle: 'Semáforo LCT 20.744 & UTA',
     objective: 'Abre la pestaña "Auditoría Legal & Semáforo" para inspeccionar infracciones y multas evitadas.',
-    xp: 200,
+    xp: 150,
     targetSelector: '[data-tour="tab-audit"]',
     hint: 'Cada infracción de descanso interjornada (<12h) o racha mayor a 6 días queda auditada al instante.',
   },
   {
     id: 'ai_optimize',
     number: 4,
+    chapter: 'Legal, IA & Tránsito',
     title: 'Piloto Automático con IA',
     subtitle: 'Optimización Legal al 100%',
     objective: 'Pulsa "Optimizar con IA", ejecuta el generador y aplica el diagrama al mes.',
-    xp: 300,
+    xp: 250,
     targetSelector: '[data-tour="ai-optimizer-trigger"]',
     hint: 'El motor heurístico + Gemini garantiza francos mínimos, descansos de 48h semanales y 0 infracciones.',
   },
   {
-    id: 'requests_resolve',
+    id: 'fleet_view',
     number: 5,
+    chapter: 'Legal, IA & Tránsito',
+    title: 'Tránsito, TrackMe & Contrastación',
+    subtitle: 'Horarios Reales, Frecuencia & Taller',
+    objective: 'Abre "Tránsito Google Maps, Relevos & Taller" para explorar el mapa, TrackMe y la contrastación por época.',
+    xp: 200,
+    targetSelector: '[data-tour="tab-fleet"]',
+    hint: 'Puedes subir múltiples planillas de TrackMe, simular coches para frecuencia y exportar en Excel o PDF.',
+  },
+  {
+    id: 'requests_resolve',
+    number: 6,
+    chapter: 'RR.HH., Informes & Chat IA',
     title: 'Resolución Operativa',
     subtitle: 'Buzón de Solicitudes & Permutas',
     objective: 'Ingresa al "Buzón de Solicitudes" y aprueba o rechaza una petición del personal.',
-    xp: 250,
+    xp: 200,
     targetSelector: '[data-tour="tab-requests"]',
     hint: 'Al aprobar cambios o permutas 1 a 1, el diagrama mensual se actualiza de forma automática e inmediata.',
+  },
+  {
+    id: 'staff_view',
+    number: 7,
+    chapter: 'RR.HH., Informes & Chat IA',
+    title: 'Gestión de Personal & Carga Masiva',
+    subtitle: 'Altas Excel/CSV, Fotos & Licencias',
+    objective: 'Abre "Gestión de Personal" para ver la nómina, importación masiva y alertas de vencimientos.',
+    xp: 150,
+    targetSelector: '[data-tour="tab-staff"]',
+    hint: 'Cada chofer, mecánico o inspector recibe alertas de sus propias licencias por vencer y puede subir su foto.',
+  },
+  {
+    id: 'reports_view',
+    number: 8,
+    chapter: 'RR.HH., Informes & Chat IA',
+    title: 'Informes Ejecutivos & PDF',
+    subtitle: 'Gráficas de Cumplimiento & Flota',
+    objective: 'Abre "Informes & PDF" para visualizar métricas ejecutivas y exportar reportes listos para gerencia.',
+    xp: 150,
+    targetSelector: '[data-tour="tab-reports"]',
+    hint: 'Genera informes completos, de RR.HH./Legal o de Flota & Taller en un clic.',
+  },
+  {
+    id: 'copilot_view',
+    number: 9,
+    chapter: 'RR.HH., Informes & Chat IA',
+    title: 'Chat IA & Bot de Telegram',
+    subtitle: 'Consultas en Vivo por Chat',
+    objective: 'Haz clic en "Chat IA / Telegram" en la barra superior para abrir el copiloto operativo.',
+    xp: 200,
+    targetSelector: '[data-tour="telegram-copilot-trigger"]',
+    hint: 'Consulta quién trabaja hoy, relevos críticos o contrastación de horarios directo desde Telegram o el panel.',
   },
 ];
 
@@ -98,12 +157,14 @@ interface TutorialOverlayProps {
   missionIndex: number;
   xp: number;
   isReplay: boolean;
-  activeTab: 'matrix' | 'portal' | 'requests' | 'audit' | 'staff';
+  activeTab: 'matrix' | 'fleet' | 'portal' | 'requests' | 'audit' | 'staff' | 'reports';
   isAIOptimizerOpen: boolean;
   onStartMissions: () => void;
   onExitTutorial: () => void;
   onFinishVictory: (resetDemo?: boolean) => void;
-  onQuickNavigate?: (tab: 'matrix' | 'portal' | 'requests' | 'audit' | 'staff') => void;
+  onQuickNavigate?: (
+    tab: 'matrix' | 'fleet' | 'portal' | 'requests' | 'audit' | 'staff' | 'reports'
+  ) => void;
 }
 
 function findFirstVisibleElement(selector: string): HTMLElement | null {
@@ -243,6 +304,42 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
       };
     }
 
+    if (mission.id === 'fleet_view' || mission.id === 'staff_view' || mission.id === 'reports_view') {
+      const tabSelector =
+        mission.id === 'fleet_view'
+          ? '[data-tour="tab-fleet"]'
+          : mission.id === 'staff_view'
+          ? '[data-tour="tab-staff"]'
+          : '[data-tour="tab-reports"]';
+      const label =
+        mission.id === 'fleet_view'
+          ? 'Tránsito Google Maps, Relevos & Taller'
+          : mission.id === 'staff_view'
+          ? 'Gestión de Personal'
+          : 'Informes & PDF';
+      const tabVisible = findFirstVisibleElement(tabSelector);
+      if (tabVisible) {
+        return {
+          selector: tabSelector,
+          instruction: mission.objective,
+          stepKey: `${mission.id}-tab`,
+        };
+      }
+      return {
+        selector: '[data-tour="mobile-menu-btn"]',
+        instruction: `Abre el menú superior (☰) y selecciona "${label}".`,
+        stepKey: `${mission.id}-mobile-menu`,
+      };
+    }
+
+    if (mission.id === 'copilot_view') {
+      return {
+        selector: '[data-tour="telegram-copilot-trigger"]',
+        instruction: mission.objective,
+        stepKey: 'copilot-trigger',
+      };
+    }
+
     return {
       selector: mission.targetSelector,
       instruction: mission.objective,
@@ -340,14 +437,16 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
 
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">
               Antes de asumir el control operativo de choferes, mecánicos e inspectores, supera estas{' '}
-              <strong className="text-slate-900 dark:text-white">5 misiones prácticas interactivas</strong> para dominar cada herramienta y desbloquear tu credencial de{' '}
-              <strong className="text-sky-700 dark:text-sky-400">Jefe de Operaciones</strong>.
+              <strong className="text-slate-900 dark:text-white">
+                {TUTORIAL_MISSIONS.length} misiones prácticas en 3 bloques
+              </strong>{' '}
+              para dominar todas las herramientas (Turnos, TrackMe, RR.HH., Informes y Chat IA).
             </p>
           </div>
 
-          {/* Lista de Misiones */}
-          <div className="p-5 sm:p-6 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between mb-2">
+          {/* Lista de Misiones agrupada en 3 Bloques */}
+          <div className="p-5 sm:p-6 space-y-3 text-xs max-h-[50dvh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-1">
               <span className="font-bold uppercase tracking-wider text-[11px] text-slate-500 dark:text-slate-400">
                 Misiones del Tutorial (0 / {TUTORIAL_MISSIONS.length})
               </span>
@@ -356,32 +455,45 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
               </span>
             </div>
 
-            {TUTORIAL_MISSIONS.map((m) => (
-              <div
-                key={m.id}
-                className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-7 h-7 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center font-extrabold text-sky-700 dark:text-sky-400 shadow-xs flex-shrink-0 tabular-nums">
-                    {m.number}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-900 dark:text-white truncate">{m.title}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{m.subtitle}</div>
+            {(['Cabina & Diagramación', 'Legal, IA & Tránsito', 'RR.HH., Informes & Chat IA'] as TutorialChapter[]).map(
+              (chapter) => (
+                <div key={chapter} className="space-y-1.5">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-400 px-1 pt-1">
+                    {chapter}
                   </div>
+                  {TUTORIAL_MISSIONS.filter((m) => m.chapter === chapter).map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-3 p-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-6 h-6 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center font-extrabold text-sky-700 dark:text-sky-400 shadow-xs flex-shrink-0 tabular-nums text-[11px]">
+                          {m.number}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white truncate">
+                            {m.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {m.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold text-[11px] border border-sky-200/80 dark:border-sky-500/30 flex-shrink-0 tabular-nums">
+                        +{m.xp} XP
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                <span className="px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold text-[11px] border border-sky-200/80 dark:border-sky-500/30 flex-shrink-0 tabular-nums">
-                  +{m.xp} XP
-                </span>
-              </div>
-            ))}
+              )
+            )}
           </div>
 
           {/* Footer Acciones */}
           <div className="p-4 sm:p-5 bg-slate-50/90 dark:bg-slate-950/70 border-t border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
-              <span>Entrenamiento guiado en vivo (~45 seg)</span>
+              <span>Entrenamiento guiado en vivo (~90 seg)</span>
             </span>
 
             <div className="flex items-center justify-end gap-2">
