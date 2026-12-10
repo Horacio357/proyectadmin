@@ -14,7 +14,7 @@ import { FleetUnit } from '../../types';
 import {
   applyTrackMeReportToFleet,
   downloadTrackMeTemplateExcel,
-  parseTrackMeExcelFile,
+  parseTrackMeMultipleFiles,
   TrackMeImportPreview,
 } from '../../services/trackmeImport';
 
@@ -39,12 +39,15 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const processFile = async (file: File) => {
+  const processFiles = async (files: File[]) => {
+    if (files.length === 0) return;
     setError(null);
     setIsLoading(true);
-    setFileName(file.name);
+    setFileName(
+      files.length === 1 ? files[0].name : `${files.length} archivos diarios seleccionados`
+    );
     try {
-      const result = await parseTrackMeExcelFile(file, fleetUnits);
+      const result = await parseTrackMeMultipleFiles(files, fleetUnits);
       if (result.matchedRows.length === 0) {
         setError(
           'No se detectaron columnas válidas de TrackMe. Asegúrate de incluir "Interno" (o "Patente") y "Demora".'
@@ -55,7 +58,7 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
       setError(
         err instanceof Error
           ? `No se pudo leer el archivo: ${err.message}`
-          : 'Error al procesar la planilla de TrackMe.'
+          : 'Error al procesar las planillas de TrackMe.'
       );
       setPreview(null);
     } finally {
@@ -64,10 +67,11 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const fileList = e.target.files;
+    const files = fileList ? Array.from(fileList) : [];
     e.target.value = '';
-    if (!file) return;
-    await processFile(file);
+    if (files.length === 0) return;
+    await processFiles(files);
   };
 
   const handleConfirm = () => {
@@ -145,6 +149,7 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept=".xlsx,.xls,.csv"
             onChange={handleFileChange}
             className="hidden"
@@ -155,8 +160,8 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              const dropped = e.dataTransfer.files?.[0];
-              if (dropped) void processFile(dropped);
+              const dropped = Array.from(e.dataTransfer.files || []);
+              if (dropped.length > 0) void processFiles(dropped);
             }}
             disabled={isLoading}
             className="w-full p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50/70 dark:bg-slate-950/50 flex flex-col items-center justify-center gap-2 text-center transition-colors"
@@ -164,13 +169,13 @@ export const TrackMeImportModal: React.FC<TrackMeImportModalProps> = ({
             <Upload className="w-6 h-6 text-sky-600 dark:text-sky-400" />
             <span className="font-extrabold text-slate-800 dark:text-slate-200">
               {isLoading
-                ? 'Procesando planilla de TrackMe...'
+                ? 'Procesando y promediando planillas de TrackMe...'
                 : fileName
-                ? `Archivo cargado: ${fileName} (clic para cambiar)`
-                : 'Haz clic para seleccionar el Excel (.xlsx / .xls) o CSV de TrackMe'}
+                ? `Cargado: ${fileName} • ${preview?.sheetsProcessedCount ?? 1} hoja(s) (clic para cambiar)`
+                : 'Haz clic para seleccionar 1 o varios Excel (.xlsx / .xls) o CSV de TrackMe'}
             </span>
             <span className="text-[11px] text-slate-500">
-              Columnas detectadas: Interno, Patente, Demora (min), Velocidad, Km, Adherencia %, Tramo/Ubicación
+              Si subes varios días o un Excel multi-hoja, promedia automáticamente demora, velocidad y adherencia
             </span>
           </button>
 

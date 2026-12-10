@@ -18,10 +18,11 @@ import {
   recalibrateFleetTheoreticalTimes,
   SEASON_CONFIG,
   SeasonalPeriod,
+  UnitScheduleComparison,
 } from '../../services/seasonalScheduleEngine';
 import {
   downloadTrackMeTemplateExcel,
-  parseTrackMeExcelFile,
+  parseTrackMeMultipleFiles,
   TrackMeImportPreview,
 } from '../../services/trackmeImport';
 
@@ -31,6 +32,11 @@ interface DualScheduleContrastModalProps {
   fleetUnits: FleetUnit[];
   initialSeason: SeasonalPeriod;
   onApplyFleetUnits: (updatedUnits: FleetUnit[], seasonUsed: SeasonalPeriod) => void;
+  onAccumulateSeasonProfile?: (
+    season: SeasonalPeriod,
+    comparisons: UnitScheduleComparison[],
+    sampleWeight: number
+  ) => void;
 }
 
 export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps> = ({
@@ -39,12 +45,14 @@ export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps>
   fleetUnits,
   initialSeason,
   onApplyFleetUnits,
+  onAccumulateSeasonProfile,
 }) => {
   const [season, setSeason] = useState<SeasonalPeriod>(initialSeason);
   const [theoreticalRows, setTheoreticalRows] = useState<ParsedTheoreticalRow[] | null>(null);
   const [theoreticalFileName, setTheoreticalFileName] = useState('');
   const [trackMePreview, setTrackMePreview] = useState<TrackMeImportPreview | null>(null);
   const [trackMeFileName, setTrackMeFileName] = useState('');
+  const [accumulateToSeason, setAccumulateToSeason] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -91,20 +99,23 @@ export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps>
     await processTheoreticalFile(file);
   };
 
-  const processTrackMeFile = async (file: File) => {
+  const processTrackMeFiles = async (files: File[]) => {
+    if (files.length === 0) return;
     setError(null);
     setIsLoading(true);
-    setTrackMeFileName(file.name);
+    setTrackMeFileName(
+      files.length === 1 ? files[0].name : `${files.length} archivos seleccionados`
+    );
     try {
-      const parsed = await parseTrackMeExcelFile(file, fleetUnits);
+      const parsed = await parseTrackMeMultipleFiles(files, fleetUnits);
       if (parsed.matchedRows.length === 0) {
         setError(
-          'No se detectaron columnas válidas en la planilla de TrackMe. Verifica "Interno" o "Patente".'
+          'No se detectaron columnas válidas en las planillas de TrackMe. Verifica "Interno" o "Patente".'
         );
       }
       setTrackMePreview(parsed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error leyendo planilla de TrackMe.');
+      setError(err instanceof Error ? err.message : 'Error leyendo planillas de TrackMe.');
       setTrackMePreview(null);
     } finally {
       setIsLoading(false);
@@ -112,14 +123,22 @@ export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps>
   };
 
   const handleTrackMeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const fileList = e.target.files;
+    const files = fileList ? Array.from(fileList) : [];
     e.target.value = '';
-    if (!file) return;
-    await processTrackMeFile(file);
+    if (files.length === 0) return;
+    await processTrackMeFiles(files);
   };
 
   const handleApplyAndRecalibrate = (shouldRecalibrate: boolean) => {
     if (!contrastResult) return;
+    if (accumulateToSeason && onAccumulateSeasonProfile) {
+      const sampleWeight = Math.max(
+        trackMePreview?.sheetsProcessedCount ?? 1,
+        trackMePreview?.filesProcessedCount ?? 1
+      );
+      onAccumulateSeasonProfile(season, contrastResult.summary.comparisons, sampleWeight);
+    }
     const finalFleet = shouldRecalibrate
       ? recalibrateFleetTheoreticalTimes(
           contrastResult.mergedFleetUnits,
@@ -259,6 +278,7 @@ export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps>
               <input
                 ref={trackMeInputRef}
                 type="file"
+                multiple
                 accept=".xlsx,.xls,.csv"
                 onChange={handleTrackMeUpload}
                 className="hidden"
@@ -269,8 +289,8 @@ export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps>
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
-                  const dropped = e.dataTransfer.files?.[0];
-                  if (dropped) void processTrackMeFile(dropped);
+                  const dropped = Array.from(e.dataTransfer.files || []);
+                  if (dropped.length > 0) void processTrackMeFiles(dropped);
                 }}
                 disabled={isLoading}
                 className="w-full p-4 rounded-xl border-2 border-dashed border-emerald-300 dark:border-emerald-700 hover:border-emerald-500 bg-white/80 dark:bg-slate-900/70 flex flex-col items-center gap-1.5 text-center"
@@ -278,11 +298,13 @@ export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps>
                 <Upload className="w-5 h-5 text-emerald-600" />
                 <span className="font-bold text-slate-800 dark:text-slate-200">
                   {trackMeFileName
-                    ? `✓ ${trackMeFileName} (${trackMePreview?.matchedRows.length || 0} coches)`
-                    : 'Subir Excel/CSV de TrackMe'}
+                    ? `✓ ${trackMeFileName} (${trackMePreview?.matchedRows.length || 0} coches • ${
+                        trackMePreview?.sheetsProcessedCount || 1
+                      } hoja(s))`
+                    : 'Subir 1 o varios Excel/CSV de TrackMe (promedia días)'}
                 </span>
                 <span className="text-[10px] text-slate-500">
-                  Columnas: Interno/Patente, Demora (min), Km, Adherencia %
+                  Soporta selección múltiple o Excel multi-hoja (Interno/Patente, Demora, Km, Adherencia)
                 </span>
               </button>
             </div>
@@ -369,31 +391,49 @@ export const DualScheduleContrastModal: React.FC<DualScheduleContrastModalProps>
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 bg-slate-50/70 dark:bg-slate-950/60">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            disabled={!contrastResult}
-            onClick={() => handleApplyAndRecalibrate(false)}
-            className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-45"
-          >
-            Solo Cargar Datos
-          </button>
-          <button
-            type="button"
-            disabled={!contrastResult}
-            onClick={() => handleApplyAndRecalibrate(true)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm disabled:opacity-45"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Cargar y Recalibrar Flota</span>
-          </button>
+        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/60">
+          {onAccumulateSeasonProfile ? (
+            <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={accumulateToSeason}
+                onChange={(e) => setAccumulateToSeason(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span>
+                Acumular promedio al perfil anual de <strong>{SEASON_CONFIG[season].shortLabel}</strong>
+              </span>
+            </label>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={!contrastResult}
+              onClick={() => handleApplyAndRecalibrate(false)}
+              className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-45"
+            >
+              Solo Cargar Datos
+            </button>
+            <button
+              type="button"
+              disabled={!contrastResult}
+              onClick={() => handleApplyAndRecalibrate(true)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm disabled:opacity-45"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Cargar y Recalibrar Flota</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

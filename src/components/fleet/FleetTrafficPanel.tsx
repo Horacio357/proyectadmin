@@ -51,6 +51,12 @@ import {
   exportSeasonalContrastToExcel,
   exportSeasonalContrastToPdf,
 } from '../../services/contrastExport';
+import {
+  accumulateSeasonalProfile,
+  applySeasonalProfileToFleet,
+  loadSeasonalProfiles,
+  SeasonalProfileMap,
+} from '../../services/seasonalProfileStore';
 
 interface FleetTrafficPanelProps {
   fleetUnits: FleetUnit[];
@@ -185,6 +191,9 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
   );
   const [targetHeadwayMin, setTargetHeadwayMin] = useState<number>(10);
   const [isExportingContrast, setIsExportingContrast] = useState<'xlsx' | 'pdf' | null>(null);
+  const [seasonalProfiles, setSeasonalProfiles] = useState<SeasonalProfileMap>(() =>
+    loadSeasonalProfiles()
+  );
   const seasonalSummary = useMemo(
     () =>
       compareHistoricalVsRealSchedules(
@@ -462,6 +471,7 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
             {(Object.keys(SEASON_CONFIG) as SeasonalPeriod[]).map((seasonKey) => {
               const def = SEASON_CONFIG[seasonKey];
               const isSelected = selectedSeason === seasonKey;
+              const savedDays = seasonalProfiles[seasonKey]?.totalSampleDays ?? 0;
               return (
                 <button
                   key={seasonKey}
@@ -474,9 +484,45 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
                   }`}
                 >
                   {def.shortLabel} ({def.monthsLabel})
+                  {savedDays > 0 && (
+                    <span className="ml-1 opacity-85 font-extrabold">• {savedDays}d</span>
+                  )}
                 </button>
               );
             })}
+
+            {seasonalProfiles[selectedSeason] && (
+              <button
+                type="button"
+                onClick={() => {
+                  const prof = seasonalProfiles[selectedSeason];
+                  if (!prof) return;
+                  onUpdateFleetUnits(applySeasonalProfileToFleet(fleetUnits, prof));
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-extrabold transition-all active:scale-95"
+                title="Aplicar los horarios promediados acumulados para esta época"
+              >
+                Aplicar Perfil ({seasonalProfiles[selectedSeason]!.totalSampleDays}d)
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = accumulateSeasonalProfile(
+                  selectedSeason,
+                  seasonalSummary.comparisons,
+                  1,
+                  seasonalProfiles
+                );
+                setSeasonalProfiles(next);
+              }}
+              disabled={seasonalSummary.comparisons.length === 0}
+              className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold transition-all active:scale-95 disabled:opacity-45"
+              title="Acumular la medición actual (+1 día) al perfil histórico de esta época"
+            >
+              +1 Día al Perfil
+            </button>
 
             <button
               type="button"
@@ -1297,6 +1343,15 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
         onClose={() => setShowDualContrastModal(false)}
         fleetUnits={fleetUnits}
         initialSeason={selectedSeason}
+        onAccumulateSeasonProfile={(seasonUsed, comparisons, sampleWeight) => {
+          const next = accumulateSeasonalProfile(
+            seasonUsed,
+            comparisons,
+            sampleWeight,
+            seasonalProfiles
+          );
+          setSeasonalProfiles(next);
+        }}
         onApplyFleetUnits={(updatedUnits, seasonUsed) => {
           setSelectedSeason(seasonUsed);
           onUpdateFleetUnits(updatedUnits);

@@ -13,6 +13,7 @@ export interface ParsedTrackMeRow {
   lng?: number;
   nivelCongestion: TrafficCongestionLevel;
   riskRelevo: boolean;
+  sampleCount?: number;
 }
 
 export interface TrackMeImportPreview {
@@ -20,6 +21,8 @@ export interface TrackMeImportPreview {
   unmatchedIdentifiers: string[];
   delayedCount: number;
   totalRowsRead: number;
+  filesProcessedCount?: number;
+  sheetsProcessedCount?: number;
 }
 
 function normalizeHeader(raw: string): string {
@@ -265,12 +268,15 @@ export function applyTrackMeReportToFleet(
  */
 export async function extractExcelRowsWithAutoHeader(
   file: File,
-  headerKeywords: string[]
+  headerKeywords: string[],
+  readAllSheets = false
 ): Promise<Record<string, unknown>[]> {
   const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array' });
   if (!workbook.SheetNames.length) return [];
+
+  const allObjects: Record<string, unknown>[] = [];
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
@@ -285,10 +291,13 @@ export async function extractExcelRowsWithAutoHeader(
     const scanLimit = Math.min(matrix.length, 25);
     for (let r = 0; r < scanLimit; r++) {
       const rowCells = (matrix[r] || []).map((c) => normalizeHeader(String(c || '')));
-      const hits = rowCells.filter((cell) =>
-        cell && headerKeywords.some((kw) => cell === kw || cell.includes(kw))
+      const hits = rowCells.filter(
+        (cell) => cell && headerKeywords.some((kw) => cell === kw || cell.includes(kw))
       ).length;
-      if (hits >= 2 || (hits >= 1 && rowCells.some((c) => c.includes('interno') || c.includes('patente')))) {
+      if (
+        hits >= 2 ||
+        (hits >= 1 && rowCells.some((c) => c.includes('interno') || c.includes('patente')))
+      ) {
         headerRowIdx = r;
         break;
       }
@@ -299,7 +308,10 @@ export async function extractExcelRowsWithAutoHeader(
       const fallbackRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
         defval: '',
       });
-      if (fallbackRows.length > 0) return fallbackRows;
+      if (fallbackRows.length > 0) {
+        if (!readAllSheets) return fallbackRows;
+        allObjects.push(...fallbackRows);
+      }
       continue;
     }
 
@@ -320,33 +332,155 @@ export async function extractExcelRowsWithAutoHeader(
       objects.push(obj);
     }
 
-    if (objects.length > 0) return objects;
+    if (objects.length > 0) {
+      if (!readAllSheets) return objects;
+      allObjects.push(...objects);
+    }
   }
 
-  return [];
+  return allObjects;
 }
 
 /**
+ * Promedia múltiples mediciones de TrackMe por unidad (de varias hojas o varios archivos diarios)
+ * para obtener una demora y velocidad promedio realistas.
+ */
+export function aggregateTrackMePreviews(
+  previews: TrackMeImportPreview[]
+): TrackMeImportPreview {
+  const byUnit = new Map<string, ParsedTrackMeRow[]>();
+  const unmatchedSet = new Set<string>();
+  let totalRowsRead = 0;
+  let totalSheets = 0;
+
+  for (const p of previews) {
+    totalRowsRead += p.totalRowsRead;
+    totalSheets += p.sheetsProcessedCount ?? 1;
+    p.unmatchedIdentifiers.forEach((id) => unmatchedSet.add(id));
+    for (const row of p.matchedRows) {
+      const list = byUnit.get(row.unitId) ?? [];
+      list.push(row);
+      byUnit.set(row.unitId, list);
+    }
+  }
+
+  const matchedRows: ParsedTrackMeRow[] = [];
+  for (const [, samples] of byUnit.entries()) {
+    const count = samples.length;
+    const first = samples[0];
+    const last = samples[count - 1];
+
+    const avgDelay = Math.round(
+      samples.reduce((acc, s) => acc + s.demoraMinutos, 0) / count
+    );
+    const avgSpeed = Math.round(
+      samples.reduce((acc, s) => acc + s.velocidadKmh, 0) / count
+    );
+
+    const kmSamples = samples
+      .map((s) => s.kmRecorridosTrackMe)
+      .filter((v): v is number => v !== undefined);
+    const avgKm =
+      kmSamples.length > 0
+        ? Math.round((kmSamples.reduce((a, b) => a + b, 0) / kmSamples.length) * 10) / 10
+        : undefined;
+
+    const adhSamples = samples
+      .map((s) => s.adherenciaPct)
+      .filter((v): v is number => v !== undefined);
+    const avgAdh =
+      adhSamples.length > 0
+        ? Math.round(adhSamples.reduce((a, b) => a + b, 0) / adhSamples.length)
+        : undefined;
+
+    const totalSamples = samples.reduce((acc, s) => acc + (s.sampleCount ?? 1), 0);
+
+    let nivelCongestion: TrafficCongestionLevel = 'FLUIDO';
+    if (avgDelay >= 12) nivelCongestion = 'CONGESTION_CRITICA';
+    else if (avgDelay >= 5) nivelCongestion = 'MODERADO';
+
+    matchedRows.push({
+      unitId: first.unitId,
+      interno: first.interno,
+      patente: first.patente,
+      demoraMinutos: avgDelay,
+      velocidadKmh: avgSpeed,
+      tramoActual:
+        totalSamples > 1
+          ? `Promedio ${totalSamples} muestras (${last.tramoActual})`
+          : last.tramoActual,
+      kmRecorridosTrackMe: avgKm,
+      adherenciaPct: avgAdh,
+      lat: last.lat,
+      lng: last.lng,
+      nivelCongestion,
+      riskRelevo: avgDelay >= 10,
+      sampleCount: totalSamples,
+    });
+  }
+
+  return {
+    matchedRows,
+    unmatchedIdentifiers: Array.from(unmatchedSet),
+    delayedCount: matchedRows.filter((r) => r.riskRelevo).length,
+    totalRowsRead,
+    filesProcessedCount: previews.length,
+    sheetsProcessedCount: totalSheets,
+  };
+}
+
+const TRACKME_HEADER_KEYWORDS = [
+  'interno',
+  'coche',
+  'movil',
+  'unidad',
+  'patente',
+  'dominio',
+  'demora',
+  'atraso',
+  'velocidad',
+  'km',
+  'adherencia',
+];
+
+/**
  * Lee un archivo Excel (.xlsx, .xls) o CSV exportado desde TrackMe usando SheetJS bajo demanda.
+ * Si el archivo contiene múltiples hojas diarias, promedia automáticamente todas las hojas válidas.
  */
 export async function parseTrackMeExcelFile(
   file: File,
   existingUnits: FleetUnit[]
 ): Promise<TrackMeImportPreview> {
-  const rows = await extractExcelRowsWithAutoHeader(file, [
-    'interno',
-    'coche',
-    'movil',
-    'unidad',
-    'patente',
-    'dominio',
-    'demora',
-    'atraso',
-    'velocidad',
-    'km',
-    'adherencia',
+  const XLSX = await import('xlsx');
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const sheetCount = Math.max(workbook.SheetNames.length, 1);
+
+  const rows = await extractExcelRowsWithAutoHeader(file, TRACKME_HEADER_KEYWORDS, true);
+  const rawPreview = parseTrackMeRowsFromJson(rows, existingUnits);
+  const aggregated = aggregateTrackMePreviews([
+    { ...rawPreview, sheetsProcessedCount: sheetCount },
   ]);
-  return parseTrackMeRowsFromJson(rows, existingUnits);
+  return {
+    ...aggregated,
+    filesProcessedCount: 1,
+    sheetsProcessedCount: sheetCount,
+  };
+}
+
+/**
+ * Lee y promedia múltiples archivos diarios de TrackMe (.xlsx / .csv) seleccionados en lote.
+ */
+export async function parseTrackMeMultipleFiles(
+  files: File[],
+  existingUnits: FleetUnit[]
+): Promise<TrackMeImportPreview> {
+  const previews: TrackMeImportPreview[] = [];
+  for (const file of files) {
+    const p = await parseTrackMeExcelFile(file, existingUnits);
+    previews.push(p);
+  }
+  return aggregateTrackMePreviews(previews);
 }
 
 /**
