@@ -82,6 +82,29 @@ export type CopilotAction =
       season: SeasonalPeriod;
     }
   | {
+      type: 'CREATE_EMPLOYEE';
+      employee: Employee;
+    }
+  | {
+      type: 'UPDATE_EMPLOYEE';
+      employee: Employee;
+      summary: string;
+    }
+  | {
+      type: 'RESOLVE_SUGGESTION';
+      suggestionId: string;
+      employeeName: string;
+      decision: 'APROBADO' | 'RECHAZADO';
+    }
+  | {
+      type: 'ASSIGN_UNIT_DRIVER';
+      unitId: string;
+      interno: string;
+      shiftSlot: 'M' | 'T' | 'N';
+      employeeId: string;
+      employeeName: string;
+    }
+  | {
       type: 'UNDO_LAST_CHANGE';
     };
 
@@ -502,6 +525,10 @@ export function processCopilotMessageSync(
   if (
     targetEmpForEdit &&
     targetShiftForEdit &&
+    !q.includes('interno') &&
+    !q.includes('coche') &&
+    !q.includes('unidad') &&
+    !/^(?:\/editar|editar|modificar|actualizar|dar de baja|reactivar)\b/.test(q) &&
     (q.includes('pasa') ||
       q.includes('pone') ||
       q.includes('asign') ||
@@ -1030,6 +1057,267 @@ export function processCopilotMessageSync(
           : undefined,
       source: 'LOCAL_ENGINE',
     };
+  }
+
+  // --- ALTA DE EMPLEADO DESDE CHAT / TELEGRAM ---
+  const createMatch = rawText.match(
+    /^(?:\/alta|alta|agregar|nuevo|nueva|ingresar|registrar|crear)\s+(?:un\s+|una\s+|nuevo\s+|nueva\s+)?(chofer|mecanico|mec[aá]nico|inspector|empleado|operario)\b(.*)$/i
+  );
+  if (createMatch && currentUser.role === 'SUPER_ADMIN') {
+    const roleRaw = normalizeText(createMatch[1]);
+    let puesto: JobPosition = 'CHOFER';
+    if (roleRaw.includes('mecanico')) puesto = 'MECANICO';
+    else if (roleRaw.includes('inspector')) puesto = 'INSPECTOR';
+
+    let rest = createMatch[2] || '';
+
+    // Extraer legajo
+    let legajo = '';
+    const legajoMatch = rest.match(/\b(?:legajo|leg)\s*[:#]?\s*([a-z0-9-]+)/i);
+    if (legajoMatch) {
+      legajo = legajoMatch[1].toUpperCase();
+      rest = rest.replace(legajoMatch[0], ' ');
+    }
+
+    // Extraer teléfono
+    let telefono = '381-455-1234';
+    const telMatch = rest.match(/\b(?:tel(?:efono|éfono)?|cel(?:ular)?|whatsapp)\s*[:#]?\s*([\d+\-\s]{7,18})/i);
+    if (telMatch) {
+      telefono = telMatch[1].trim();
+      rest = rest.replace(telMatch[0], ' ');
+    }
+
+    // Extraer preferencia de turno
+    let preferenciaTurno: 'M' | 'T' | 'N' | 'ROTATIVO' = 'M';
+    const turnoMatch = rest.match(/\b(?:turno|horario|preferencia)?\s*(ma[nñ]ana|tarde|noche|rotativo)\b/i);
+    if (turnoMatch) {
+      const tNorm = normalizeText(turnoMatch[1]);
+      if (tNorm === 'tarde') preferenciaTurno = 'T';
+      else if (tNorm === 'noche') preferenciaTurno = 'N';
+      else if (tNorm === 'rotativo') preferenciaTurno = 'ROTATIVO';
+      else preferenciaTurno = 'M';
+      rest = rest.replace(turnoMatch[0], ' ');
+    }
+
+    // Limpiar conectores sobrantes para extraer Nombre y Apellido
+    const nameTokens = rest
+      .replace(/[:,;]/g, ' ')
+      .split(/\s+/)
+      .filter((tok) => tok && !['de', 'con', 'y', 'el', 'la', 'para', 'en'].includes(tok.toLowerCase()));
+
+    if (nameTokens.length === 0) {
+      return {
+        replyText:
+          `👤 Para dar de alta un trabajador, indícame al menos el **nombre y apellido**. Ejemplo:\n` +
+          `• *"Alta chofer Juan Pérez legajo C-210 turno mañana tel 3815551234"*\n` +
+          `• *"Agregar mecánico Lucas Díaz turno tarde"*`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+    const nombre = cap(nameTokens[0]);
+    const apellido =
+      nameTokens.length > 1 ? nameTokens.slice(1).map(cap).join(' ') : 'Operativo';
+
+    if (!legajo) {
+      const prefix =
+        puesto === 'MECANICO' ? 'M' : puesto === 'INSPECTOR' ? 'I' : 'C';
+      legajo = `${prefix}-${101 + employees.length}`;
+    }
+
+    if (employees.some((e) => e.legajo.toUpperCase() === legajo.toUpperCase())) {
+      return {
+        replyText: `⚠️ Ya existe un trabajador registrado con el legajo **${legajo}**. Prueba con otro legajo.`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const sanitizeEmail = (v: string) =>
+      normalizeText(v)
+        .replace(/[^a-z0-9]+/g, '.')
+        .replace(/^\.+|\.+$/g, '');
+
+    const newEmployee: Employee = {
+      id: `emp-tg-${Date.now()}`,
+      legajo,
+      nombre,
+      apellido,
+      email: `${sanitizeEmail(nombre)}.${sanitizeEmail(apellido)}@transporte-tucuman.com.ar`,
+      role: 'OPERATIVO',
+      puesto,
+      preferenciaTurno,
+      activo: true,
+      estadoPerfil: 'APROBADO',
+      telefono,
+      antiguedadAnios: 0,
+    };
+
+    return {
+      replyText:
+        `✅ **Personal dado de alta e integrado a la grilla:**\n` +
+        `• **Nombre:** ${nombre} ${apellido}\n` +
+        `• **Legajo:** ${legajo} • **Puesto:** ${POSITION_CONFIG[puesto].label}\n` +
+        `• **Turno habitual:** ${preferenciaTurno} • **Tel:** ${telefono}\n` +
+        `Ya aparece en **Gestión de Personal** y en la **Matriz Mensual de Turnos**.`,
+      executedAction: {
+        type: 'CREATE_EMPLOYEE',
+        employee: newEmployee,
+      },
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // --- EDICIÓN DE EMPLEADO DESDE CHAT / TELEGRAM ---
+  const isEditCommand =
+    /^(?:\/editar|editar|modificar|actualizar|cambiar datos|dar de baja|reactivar)\b/i.test(rawText.trim()) ||
+    /\b(?:cambiar|pasar|modificar)\s+(?:el\s+)?(?:telefono|teléfono|puesto|preferencia)\s+de\b/i.test(q);
+
+  if (isEditCommand && currentUser.role === 'SUPER_ADMIN') {
+    const targetEmp = resolveEmployeeFromQuery(q, employees);
+    if (!targetEmp) {
+      return {
+        replyText:
+          `✏️ No identifiqué a qué empleado quieres editar. Indica su apellido o legajo, por ejemplo:\n` +
+          `• *"Editar a Benítez turno noche"*\n` +
+          `• *"Cambiar teléfono de Gómez a 3814449999"*\n` +
+          `• *"Dar de baja a Sosa"*`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    const updated: Employee = { ...targetEmp };
+    const changes: string[] = [];
+
+    if (q.includes('dar de baja') || /\bbaja\b/.test(q)) {
+      updated.activo = false;
+      changes.push('Estado: Inactivo');
+    } else if (q.includes('reactivar') || q.includes('activar')) {
+      updated.activo = true;
+      updated.estadoPerfil = 'APROBADO';
+      changes.push('Estado: Activo');
+    }
+
+    if (q.includes('mecanico')) {
+      updated.puesto = 'MECANICO';
+      changes.push('Puesto: Mecánico');
+    } else if (q.includes('inspector')) {
+      updated.puesto = 'INSPECTOR';
+      changes.push('Puesto: Inspector');
+    } else if (q.includes('chofer')) {
+      updated.puesto = 'CHOFER';
+      changes.push('Puesto: Chofer');
+    }
+
+    if (q.includes('tarde')) {
+      updated.preferenciaTurno = 'T';
+      changes.push('Turno habitual: Tarde');
+    } else if (q.includes('noche')) {
+      updated.preferenciaTurno = 'N';
+      changes.push('Turno habitual: Noche');
+    } else if (q.includes('rotativo')) {
+      updated.preferenciaTurno = 'ROTATIVO';
+      changes.push('Turno habitual: Rotativo');
+    } else if (q.includes('manana')) {
+      updated.preferenciaTurno = 'M';
+      changes.push('Turno habitual: Mañana');
+    }
+
+    const telEditMatch = rawText.match(/(?:a|tel(?:efono|éfono)?|cel(?:ular)?)\s*[:#]?\s*(\d[\d\-\s]{6,16}\d)/i);
+    if (telEditMatch) {
+      updated.telefono = telEditMatch[1].trim();
+      changes.push(`Tel: ${updated.telefono}`);
+    }
+
+    if (changes.length === 0) {
+      return {
+        replyText:
+          `✏️ Encontré a **${targetEmp.nombre} ${targetEmp.apellido}** (${targetEmp.legajo}), pero no detecté qué campo cambiar. Prueba:\n` +
+          `• *"Editar a ${targetEmp.apellido} turno tarde tel 3815001122"*`,
+        source: 'LOCAL_ENGINE',
+      };
+    }
+
+    return {
+      replyText:
+        `✏️ **Legajo actualizado (${updated.nombre} ${updated.apellido} - ${updated.legajo}):**\n` +
+        `• ${changes.join('\n• ')}`,
+      executedAction: {
+        type: 'UPDATE_EMPLOYEE',
+        employee: updated,
+        summary: changes.join(', '),
+      },
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // --- APROBAR / RECHAZAR SOLICITUD PENDIENTE DESDE CHAT / TELEGRAM ---
+  const resolveSugMatch = q.match(
+    /(aprobar|aceptar|rechazar|denegar)\s+(?:la\s+)?(?:solicitud|franco|permuta|pedido)/i
+  );
+  if (resolveSugMatch && currentUser.role === 'SUPER_ADMIN') {
+    const decision =
+      resolveSugMatch[1] === 'rechazar' || resolveSugMatch[1] === 'denegar'
+        ? 'RECHAZADO'
+        : 'APROBADO';
+    const pending = suggestions.filter((s) => s.estado === 'PENDIENTE');
+    if (pending.length === 0) {
+      return {
+        replyText: '✅ No hay solicitudes pendientes en el Buzón de Solicitudes.',
+        source: 'LOCAL_ENGINE',
+      };
+    }
+    const empMatch = resolveEmployeeFromQuery(q, employees);
+    const targetSug =
+      (empMatch && pending.find((s) => s.usuarioId === empMatch.id)) || pending[0];
+
+    return {
+      replyText:
+        `${decision === 'APROBADO' ? '✅' : '❌'} **Solicitud ${
+          decision === 'APROBADO' ? 'aprobada y aplicada' : 'rechazada'
+        }:**\n` +
+        `• **Personal:** ${targetSug.usuarioNombre} (Día ${targetSug.dia} → ${targetSug.turnoDeseado})`,
+      executedAction: {
+        type: 'RESOLVE_SUGGESTION',
+        suggestionId: targetSug.id,
+        employeeName: targetSug.usuarioNombre,
+        decision,
+      },
+      source: 'LOCAL_ENGINE',
+    };
+  }
+
+  // --- ASIGNAR CHOFER A INTERNO / UNIDAD DESDE CHAT / TELEGRAM ---
+  const assignUnitMatch = q.match(
+    /(?:asignar|vincular|poner)\s+(?:al?\s+)?(?:interno|coche|unidad)\s*#?(\d{2,4})/i
+  );
+  if (assignUnitMatch && currentUser.role === 'SUPER_ADMIN') {
+    const unitNum = assignUnitMatch[1];
+    const targetUnit = fleetUnits.find(
+      (u) => u.interno.replace(/[^\d]/g, '') === unitNum
+    );
+    const targetEmp = resolveEmployeeFromQuery(q, employees);
+    if (targetUnit && targetEmp) {
+      const shiftSlot: 'M' | 'T' | 'N' = q.includes('tarde')
+        ? 'T'
+        : q.includes('noche')
+        ? 'N'
+        : 'M';
+      return {
+        replyText:
+          `🚍 **Unidad vinculada:**\n` +
+          `• **${targetUnit.interno}** (${targetUnit.patente}) en **Turno ${shiftSlot}** asignado a **${targetEmp.nombre} ${targetEmp.apellido}**.`,
+        executedAction: {
+          type: 'ASSIGN_UNIT_DRIVER',
+          unitId: targetUnit.id,
+          interno: targetUnit.interno,
+          shiftSlot,
+          employeeId: targetEmp.id,
+          employeeName: `${targetEmp.nombre} ${targetEmp.apellido}`,
+        },
+        source: 'LOCAL_ENGINE',
+      };
+    }
   }
 
   return null;

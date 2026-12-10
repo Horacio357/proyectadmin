@@ -120,6 +120,14 @@ export const TelegramCopilotDrawer: React.FC<TelegramCopilotDrawerProps> = ({
           label: '📊 Parte Diario Ejecutivo',
           prompt: 'Dame el parte diario',
         },
+        {
+          label: '👤 Alta chofer por chat',
+          prompt: 'Alta chofer Juan Pérez legajo C-210 turno mañana tel 3815551234',
+        },
+        {
+          label: '✏️ Editar turno habitual',
+          prompt: 'Editar a Gómez turno tarde',
+        },
       ]
     : [
         {

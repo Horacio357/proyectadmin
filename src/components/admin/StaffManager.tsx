@@ -20,6 +20,7 @@ import {
   Upload,
   Camera,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 import { Employee, JobPosition, ProfileStatus } from '../../types';
 import { POSITION_CONFIG } from '../../data/constants';
@@ -51,6 +52,8 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
   const [selectedPuesto, setSelectedPuesto] = useState<JobPosition | 'TODOS'>('TODOS');
   const [profileTab, setProfileTab] = useState<'APROBADOS' | 'PENDIENTES' | 'DENEGADOS'>('APROBADOS');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [uploadingForEmpId, setUploadingForEmpId] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -629,13 +632,32 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
                       <span>Reconsiderar y Habilitar</span>
                     </button>
                   ) : (
-                    <button
-                      onClick={() => handleOpenDenyModal(emp)}
-                      className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-slate-50/80 hover:bg-rose-50 dark:bg-slate-950 hover:text-rose-600 text-slate-500 text-[11px] font-medium border border-slate-200/80 dark:border-slate-800 transition-all active:scale-95"
-                    >
-                      <XCircle className="w-3 h-3 text-slate-400" />
-                      <span>Suspender o Inhabilitar</span>
-                    </button>
+                    <div className="w-full flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditError(null);
+                          setEditingEmployee({
+                            ...emp,
+                            documentacion: emp.documentacion ? emp.documentacion.map((d) => ({ ...d })) : [],
+                          });
+                        }}
+                        className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/50 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 text-[11px] font-bold border border-sky-200/80 dark:border-sky-800 transition-all active:scale-95"
+                        title="Editar legajo, contacto, turno y licencias"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDenyModal(emp)}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-slate-50/80 hover:bg-rose-50 dark:bg-slate-950 hover:text-rose-600 text-slate-500 text-[11px] font-medium border border-slate-200/80 dark:border-slate-800 transition-all active:scale-95"
+                      >
+                        <XCircle className="w-3 h-3 text-slate-400" />
+                        <span>Suspender</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -643,6 +665,248 @@ export const StaffManager: React.FC<StaffManagerProps> = ({
           })
         )}
       </div>
+
+      {/* Modal Modo Editor Completo de Personal */}
+      {editingEmployee && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="ts-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-sm animate-backdrop"
+        >
+          <div className="ts-modal-panel bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 rounded-3xl w-full max-w-lg max-h-[92dvh] overflow-y-auto shadow-2xl p-6 animate-modal-panel">
+            <div className="flex items-center justify-between mb-4 border-b border-slate-200/80 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Modo Editor • {editingEmployee.nombre} {editingEmployee.apellido}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEmployee(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleanNombre = editingEmployee.nombre.trim();
+                const cleanApellido = editingEmployee.apellido.trim();
+                const cleanLegajo = editingEmployee.legajo.toUpperCase().trim();
+                if (!cleanNombre || !cleanApellido || !cleanLegajo) {
+                  setEditError('Nombre, apellido y legajo son obligatorios.');
+                  return;
+                }
+                const duplicate = employees.some(
+                  (other) =>
+                    other.id !== editingEmployee.id &&
+                    other.legajo.toUpperCase().trim() === cleanLegajo
+                );
+                if (duplicate) {
+                  setEditError(`Ya existe otro trabajador con el legajo ${cleanLegajo}.`);
+                  return;
+                }
+                onUpdateEmployee({
+                  ...editingEmployee,
+                  nombre: cleanNombre,
+                  apellido: cleanApellido,
+                  legajo: cleanLegajo,
+                  email: editingEmployee.email.trim(),
+                  telefono: editingEmployee.telefono?.trim() || '381-455-1234',
+                });
+                setEditingEmployee(null);
+                setEditError(null);
+              }}
+              className="space-y-3.5 text-xs"
+            >
+              {editError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold">
+                  {editError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Nombre
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editingEmployee.nombre}
+                    onChange={(e) =>
+                      setEditingEmployee({ ...editingEmployee, nombre: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-semibold text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Apellido
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editingEmployee.apellido}
+                    onChange={(e) =>
+                      setEditingEmployee({ ...editingEmployee, apellido: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-semibold text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Legajo
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editingEmployee.legajo}
+                    onChange={(e) =>
+                      setEditingEmployee({ ...editingEmployee, legajo: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono font-bold text-slate-900 dark:text-white uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Puesto
+                  </label>
+                  <select
+                    value={editingEmployee.puesto}
+                    onChange={(e) =>
+                      setEditingEmployee({
+                        ...editingEmployee,
+                        puesto: e.target.value as JobPosition,
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 font-bold text-slate-900 dark:text-white"
+                  >
+                    <option value="CHOFER">Chofer</option>
+                    <option value="MECANICO">Mecánico</option>
+                    <option value="INSPECTOR">Inspector</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Turno Habitual
+                  </label>
+                  <select
+                    value={editingEmployee.preferenciaTurno}
+                    onChange={(e) =>
+                      setEditingEmployee({
+                        ...editingEmployee,
+                        preferenciaTurno: e.target.value as Employee['preferenciaTurno'],
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 font-bold text-slate-900 dark:text-white"
+                  >
+                    <option value="M">Mañana (M)</option>
+                    <option value="T">Tarde (T)</option>
+                    <option value="N">Noche (N)</option>
+                    <option value="ROTATIVO">Rotativo</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-1">
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Teléfono
+                  </label>
+                  <input
+                    type="text"
+                    value={editingEmployee.telefono || ''}
+                    onChange={(e) =>
+                      setEditingEmployee({ ...editingEmployee, telefono: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="sm:col-span-1">
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={editingEmployee.email}
+                    onChange={(e) =>
+                      setEditingEmployee({ ...editingEmployee, email: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="sm:col-span-1">
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Antigüedad (años)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={editingEmployee.antiguedadAnios ?? 0}
+                    onChange={(e) =>
+                      setEditingEmployee({
+                        ...editingEmployee,
+                        antiguedadAnios: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {(editingEmployee.documentacion?.length ?? 0) > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                  <span className="block font-bold text-slate-700 dark:text-slate-300">
+                    Vencimientos de Documentación / Licencias:
+                  </span>
+                  {editingEmployee.documentacion!.map((doc, dIdx) => (
+                    <div key={doc.id} className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                        {doc.titulo}
+                      </span>
+                      <input
+                        type="date"
+                        value={doc.fechaVencimiento}
+                        onChange={(e) => {
+                          const nextDocs = [...(editingEmployee.documentacion || [])];
+                          nextDocs[dIdx] = { ...doc, fechaVencimiento: e.target.value };
+                          setEditingEmployee({ ...editingEmployee, documentacion: nextDocs });
+                        }}
+                        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingEmployee(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold shadow-sm"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Guardar Cambios</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal para Denegar / Inhabilitar Perfil */}
       {denyingEmployee && (

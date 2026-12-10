@@ -52,4 +52,50 @@ describe('aiCopilotService - Comandos Telegram y Operación Completa', () => {
     const recalRes = processCopilotMessageSync('Recalibrar horarios para diciembre', ctx);
     expect(recalRes?.executedAction?.type).toBe('RECALIBRATE_FLEET_TIMES');
   });
+
+  it('permite dar de alta y editar un empleado desde Telegram / Chat IA', () => {
+    const createRes = processCopilotMessageSync(
+      'Alta chofer Juan Pérez legajo C-999 turno tarde tel 3815559988',
+      ctx
+    );
+    expect(createRes?.executedAction?.type).toBe('CREATE_EMPLOYEE');
+    if (createRes?.executedAction?.type === 'CREATE_EMPLOYEE') {
+      expect(createRes.executedAction.employee.nombre).toBe('Juan');
+      expect(createRes.executedAction.employee.apellido).toBe('Pérez');
+      expect(createRes.executedAction.employee.legajo).toBe('C-999');
+      expect(createRes.executedAction.employee.preferenciaTurno).toBe('T');
+      expect(createRes.executedAction.employee.telefono).toBe('3815559988');
+    }
+
+    const driver = INITIAL_EMPLOYEES.find((e) => e.role === 'OPERATIVO')!;
+    const editRes = processCopilotMessageSync(
+      `Editar a ${driver.apellido} turno noche tel 3814441122`,
+      ctx
+    );
+    expect(editRes?.executedAction?.type).toBe('UPDATE_EMPLOYEE');
+    if (editRes?.executedAction?.type === 'UPDATE_EMPLOYEE') {
+      expect(editRes.executedAction.employee.preferenciaTurno).toBe('N');
+      expect(editRes.executedAction.employee.telefono).toBe('3814441122');
+    }
+  });
+
+  it('permite aprobar solicitudes y asignar chofer a un interno desde Telegram / Chat IA', () => {
+    const driver = INITIAL_EMPLOYEES.find((e) => e.role === 'OPERATIVO')!;
+    const assignRes = processCopilotMessageSync(
+      `Asignar interno 101 turno tarde a ${driver.apellido}`,
+      ctx
+    );
+    expect(assignRes?.executedAction?.type).toBe('ASSIGN_UNIT_DRIVER');
+    if (assignRes?.executedAction?.type === 'ASSIGN_UNIT_DRIVER') {
+      expect(assignRes.executedAction.shiftSlot).toBe('T');
+      expect(assignRes.executedAction.employeeId).toBe(driver.id);
+    }
+
+    const pendingSug = INITIAL_SUGGESTIONS.find((s) => s.estado === 'PENDIENTE');
+    if (pendingSug) {
+      const approveRes = processCopilotMessageSync('Aprobar solicitud pendiente', ctx);
+      expect(approveRes?.executedAction?.type).toBe('RESOLVE_SUGGESTION');
+    }
+  });
 });
+

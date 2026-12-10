@@ -1207,6 +1207,26 @@ export const App: React.FC = () => {
         });
         break;
       }
+      case 'CREATE_EMPLOYEE': {
+        handleAddEmployee(action.employee);
+        break;
+      }
+      case 'UPDATE_EMPLOYEE': {
+        handleUpdateEmployee(action.employee);
+        break;
+      }
+      case 'RESOLVE_SUGGESTION': {
+        if (action.decision === 'APROBADO') {
+          handleApproveRequest(action.suggestionId);
+        } else {
+          handleRejectRequest(action.suggestionId);
+        }
+        break;
+      }
+      case 'ASSIGN_UNIT_DRIVER': {
+        handleAssignUnitToDriver(action.unitId, action.shiftSlot, action.employeeId);
+        break;
+      }
       case 'UNDO_LAST_CHANGE': {
         handleUndo();
         break;
