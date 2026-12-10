@@ -66,6 +66,8 @@ export interface UnitScheduleComparison {
   sugeridoEstacionalMin: number;
   brechaMin: number;
   brechaPct: number;
+  relevoImpactoMin: number;
+  relevoRiesgo: 'EN_HORARIO' | 'DESFASADO' | 'CRITICO';
   status: ScheduleGapStatus;
 }
 
@@ -79,6 +81,14 @@ export interface FleetSeasonalComparisonSummary {
   comparisons: UnitScheduleComparison[];
 }
 
+export interface HeadwaySimulationResult {
+  targetHeadwayMin: number;
+  teoricoCochesNecesarios: number;
+  sugeridoCochesNecesarios: number;
+  cochesAdicionales: number;
+  unidadesActivasEvaluadas: number;
+}
+
 export function detectSeasonalPeriodFromMonth(month: number): SeasonalPeriod {
   if (month === 1 || month === 2) return 'VERANO_RECESO';
   if (month === 7) return 'VACACIONES_INVIERNO';
@@ -87,9 +97,35 @@ export function detectSeasonalPeriodFromMonth(month: number): SeasonalPeriod {
 }
 
 /**
- * Contrasta los tiempos teóricos históricos de la empresa (`duracionTeoricaMin`)
- * contra la circulación real medida (`duracionTransitoRealMin` / TrackMe / Google Maps)
- * ponderada por la época del año seleccionada.
+ * Calcula cuántos coches se necesitan para sostener una frecuencia objetivo (min)
+ * comparando el teórico histórico contra el sugerido estacional.
+ */
+export function calculateHeadwayRequirements(
+  summary: FleetSeasonalComparisonSummary,
+  targetHeadwayMin: number
+): HeadwaySimulationResult {
+  const safeHeadway = Math.max(1, Math.round(targetHeadwayMin));
+  const teoricoCochesNecesarios = Math.max(
+    1,
+    Math.ceil(summary.promedioTeoricoHistoricoMin / safeHeadway)
+  );
+  const sugeridoCochesNecesarios = Math.max(
+    1,
+    Math.ceil(summary.promedioSugeridoEstacionalMin / safeHeadway)
+  );
+  return {
+    targetHeadwayMin: safeHeadway,
+    teoricoCochesNecesarios,
+    sugeridoCochesNecesarios,
+    cochesAdicionales: Math.max(0, sugeridoCochesNecesarios - teoricoCochesNecesarios),
+    unidadesActivasEvaluadas: summary.comparisons.length,
+  };
+}
+
+/**
+ * Contrasta los tiempos teóricos históricos de la empresa (`duracionTeoricaOriginalMin ?? duracionTeoricaMin`)
+ * contra la circulación real medida (`duracionTransitoRealMin` / TrackMe)
+ * ponderada por la época del año seleccionada, sin diluir mediciones reales.
  */
 export function compareHistoricalVsRealSchedules(
   fleetUnits: FleetUnit[],
@@ -101,16 +137,18 @@ export function compareHistoricalVsRealSchedules(
   const targetUnits = activeUnits.length > 0 ? activeUnits : fleetUnits;
 
   const comparisons: UnitScheduleComparison[] = targetUnits.map((unit) => {
-    const teoricoHistoricoMin = unit.duracionTeoricaMin;
+    const teoricoHistoricoMin = unit.duracionTeoricaOriginalMin ?? unit.duracionTeoricaMin;
     const measuredBase =
-      liveRouteDurationMin && liveRouteDurationMin > 0
-        ? Math.round((unit.duracionTransitoRealMin + liveRouteDurationMin) / 2)
-        : unit.duracionTransitoRealMin;
+      unit.duracionTransitoRealMin > 0
+        ? unit.duracionTransitoRealMin
+        : liveRouteDurationMin && liveRouteDurationMin > 0
+        ? liveRouteDurationMin
+        : teoricoHistoricoMin;
 
     // Ajuste estacional sobre la demora observada respecto al histórico base
-    const observedDelta = Math.max(0, measuredBase - teoricoHistoricoMin);
-    const seasonalDelta = Math.round(observedDelta * seasonDef.trafficFactor);
     const realMedidoMin = Math.max(teoricoHistoricoMin, measuredBase);
+    const observedDelta = Math.max(0, realMedidoMin - teoricoHistoricoMin);
+    const seasonalDelta = Math.round(observedDelta * seasonDef.trafficFactor);
     const sugeridoEstacionalMin = teoricoHistoricoMin + seasonalDelta;
     const brechaMin = sugeridoEstacionalMin - teoricoHistoricoMin;
     const brechaPct =
@@ -123,6 +161,9 @@ export function compareHistoricalVsRealSchedules(
       status = 'AJUSTE_LEVE';
     }
 
+    const relevoRiesgo =
+      brechaMin >= 8 ? 'CRITICO' : brechaMin >= 4 ? 'DESFASADO' : 'EN_HORARIO';
+
     return {
       unitId: unit.id,
       interno: unit.interno,
@@ -132,6 +173,8 @@ export function compareHistoricalVsRealSchedules(
       sugeridoEstacionalMin,
       brechaMin,
       brechaPct,
+      relevoImpactoMin: brechaMin,
+      relevoRiesgo,
       status,
     };
   });
@@ -195,6 +238,7 @@ export function recalibrateFleetTheoreticalTimes(
 
     return {
       ...unit,
+      duracionTeoricaOriginalMin: unit.duracionTeoricaOriginalMin ?? unit.duracionTeoricaMin,
       duracionTeoricaMin: newTheoretical,
       demoraMinutos: residualDelay,
       nivelCongestion: nextCongestion,
@@ -524,18 +568,56 @@ export function contrastTwoSpreadsheets(params: {
 
   // 1. Aplicar primero las demoras reales y métricas de TrackMe
   const withTrackMe = applyTrackMeReportToFleet(trackMePreview, fleetUnits);
+  const existingIds = new Set(withTrackMe.map((u) => u.id));
+  const trackMeById = new Map(trackMePreview.matchedRows.map((r) => [r.unitId, r]));
 
   // 2. Sobrescribir duracionTeoricaMin con la planilla Teórica subida y recalcular duracionTransitoRealMin
-  const mergedFleetUnits = withTrackMe.map((unit) => {
+  const updatedExisting = withTrackMe.map((unit) => {
     const theo = theoById.get(unit.id);
     if (!theo) return unit;
     return {
       ...unit,
       duracionTeoricaMin: theo.duracionTeoricaMin,
+      duracionTeoricaOriginalMin: theo.duracionTeoricaMin,
       duracionTransitoRealMin: theo.duracionTeoricaMin + unit.demoraMinutos,
     };
   });
 
+  // 3. Incluir servicios nuevos detectados en la planilla teórica (ej. Servicio 9, K. 1, LOMAS)
+  const newServiceUnits: FleetUnit[] = theoreticalRows
+    .filter((theo) => !existingIds.has(theo.unitId))
+    .map((theo) => {
+      const tm = trackMeById.get(theo.unitId);
+      const delay = tm ? tm.demoraMinutos : 0;
+      return {
+        id: theo.unitId,
+        interno: theo.interno,
+        patente: theo.patente,
+        linea: theo.patente.includes('Línea') ? theo.patente : 'Línea 131',
+        corredor: 'Tafí Viejo ↔ San Miguel de Tucumán',
+        estadoUnidad: delay >= 10 ? 'CON_DEMORA' : 'EN_SERVICIO',
+        lat: tm?.lat ?? -26.732,
+        lng: tm?.lng ?? -65.258,
+        velocidadKmh: tm?.velocidadKmh ?? 32,
+        duracionTeoricaMin: theo.duracionTeoricaMin,
+        duracionTeoricaOriginalMin: theo.duracionTeoricaMin,
+        duracionTransitoRealMin: theo.duracionTeoricaMin + delay,
+        demoraMinutos: delay,
+        nivelCongestion:
+          delay >= 12 ? 'CONGESTION_CRITICA' : delay >= 5 ? 'MODERADO' : 'FLUIDO',
+        tramoActual:
+          tm?.tramoActual ??
+          (theo.horarioSalida
+            ? `Salida diagrama ${theo.horarioSalida}`
+            : 'Diagrama importado (sin telemetría TrackMe)'),
+        cabeceraRelevo: 'Cabecera Tafí Viejo',
+        horarioRelevoTeoricoM_T: '14:00',
+        horarioRelevoTeoricoT_N: '22:00',
+        ultimaActualizacion: tm ? 'TrackMe + Teórico' : 'Diagrama Teórico',
+      };
+    });
+
+  const mergedFleetUnits = [...updatedExisting, ...newServiceUnits];
   const summary = compareHistoricalVsRealSchedules(mergedFleetUnits, season);
   return { summary, mergedFleetUnits };
 }

@@ -159,6 +159,7 @@ export interface FleetUnit {
   lng: number;
   velocidadKmh: number;
   duracionTeoricaMin: number; // Vuelta completa teórica en minutos
+  duracionTeoricaOriginalMin?: number; // Teórico histórico antes de recalibrar
   duracionTransitoRealMin: number; // Vuelta estimada con tránsito actual
   demoraMinutos: number; // Desvío respecto al diagrama (+min)
   nivelCongestion: TrafficCongestionLevel;

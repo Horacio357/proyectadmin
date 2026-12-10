@@ -25,6 +25,8 @@ import {
   Plus,
   X,
   FileSpreadsheet,
+  FileText,
+  FileDown,
   Calendar,
   ArrowLeftRight,
 } from 'lucide-react';
@@ -38,12 +40,17 @@ import {
 import { TrackMeImportModal } from './TrackMeImportModal';
 import { DualScheduleContrastModal } from './DualScheduleContrastModal';
 import {
+  calculateHeadwayRequirements,
   compareHistoricalVsRealSchedules,
   detectSeasonalPeriodFromMonth,
   recalibrateFleetTheoreticalTimes,
   SEASON_CONFIG,
   SeasonalPeriod,
 } from '../../services/seasonalScheduleEngine';
+import {
+  exportSeasonalContrastToExcel,
+  exportSeasonalContrastToPdf,
+} from '../../services/contrastExport';
 
 interface FleetTrafficPanelProps {
   fleetUnits: FleetUnit[];
@@ -176,6 +183,8 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
   const [selectedSeason, setSelectedSeason] = useState<SeasonalPeriod>(() =>
     detectSeasonalPeriodFromMonth(new Date().getMonth() + 1)
   );
+  const [targetHeadwayMin, setTargetHeadwayMin] = useState<number>(10);
+  const [isExportingContrast, setIsExportingContrast] = useState<'xlsx' | 'pdf' | null>(null);
   const seasonalSummary = useMemo(
     () =>
       compareHistoricalVsRealSchedules(
@@ -184,6 +193,10 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
         liveRouteStats.durationMin
       ),
     [fleetUnits, selectedSeason, liveRouteStats.durationMin]
+  );
+  const headwaySim = useMemo(
+    () => calculateHeadwayRequirements(seasonalSummary, targetHeadwayMin),
+    [seasonalSummary, targetHeadwayMin]
   );
   const [reportUnitId, setReportUnitId] = useState(fleetUnits[0]?.id || 'unit-101');
   const [reportSystem, setReportSystem] = useState<MechanicalSystemType>('FRENOS_NEUMATICA');
@@ -467,6 +480,42 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
 
             <button
               type="button"
+              onClick={async () => {
+                setIsExportingContrast('xlsx');
+                try {
+                  await exportSeasonalContrastToExcel(seasonalSummary, headwaySim);
+                } finally {
+                  setIsExportingContrast(null);
+                }
+              }}
+              disabled={isExportingContrast !== null || seasonalSummary.comparisons.length === 0}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold transition-all active:scale-95 disabled:opacity-45"
+              title="Descargar Contrastación y Simulador de Frecuencia en Excel (.xlsx)"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{isExportingContrast === 'xlsx' ? 'Exportando...' : 'Excel (.xlsx)'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                setIsExportingContrast('pdf');
+                try {
+                  await exportSeasonalContrastToPdf(seasonalSummary, headwaySim);
+                } finally {
+                  setIsExportingContrast(null);
+                }
+              }}
+              disabled={isExportingContrast !== null || seasonalSummary.comparisons.length === 0}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-bold transition-all active:scale-95 disabled:opacity-45"
+              title="Descargar Informe Ejecutivo de Contrastación en PDF"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{isExportingContrast === 'pdf' ? 'Generando...' : 'PDF (.pdf)'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 const recalibrated = recalibrateFleetTheoreticalTimes(
                   fleetUnits,
@@ -483,6 +532,62 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
           </div>
         </div>
 
+        {/* Simulador de Impacto en Relevos y Coches Necesarios para Frecuencia */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/50 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-extrabold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+              <Bus className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <span>Simulador de Frecuencia Objetivo:</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              {[8, 10, 12, 15, 20].map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => setTargetHeadwayMin(mins)}
+                  className={`px-2 py-1 rounded-lg font-bold text-[11px] border transition-all ${
+                    targetHeadwayMin === mins
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                  }`}
+                >
+                  c/ {mins} min
+                </button>
+              ))}
+              <input
+                type="number"
+                min={3}
+                max={60}
+                value={targetHeadwayMin}
+                onChange={(e) => setTargetHeadwayMin(Math.max(3, Math.min(60, Number(e.target.value) || 10)))}
+                className="w-14 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono font-bold text-slate-900 dark:text-white text-[11px]"
+                aria-label="Frecuencia objetivo en minutos"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 tabular-nums">
+            <span className="text-slate-600 dark:text-slate-300">
+              Teórico: <strong>{headwaySim.teoricoCochesNecesarios} coches</strong>
+            </span>
+            <span className="text-slate-400">→</span>
+            <span className="text-indigo-700 dark:text-indigo-300 font-extrabold">
+              Real {seasonalSummary.season.shortLabel}: {headwaySim.sugeridoCochesNecesarios} coches
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                headwaySim.cochesAdicionales > 0
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-emerald-600 text-white'
+              }`}
+            >
+              {headwaySim.cochesAdicionales > 0
+                ? `+${headwaySim.cochesAdicionales} coche(s) extra necesarios`
+                : 'Flota suficiente'}
+            </span>
+          </div>
+        </div>
+
         <div className="overflow-x-auto border border-slate-200/80 dark:border-slate-800 rounded-2xl">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
@@ -492,6 +597,7 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
                 <th className="p-2.5 font-bold">Real Medido</th>
                 <th className="p-2.5 font-bold">Sugerido {seasonalSummary.season.shortLabel}</th>
                 <th className="p-2.5 font-bold">Brecha</th>
+                <th className="p-2.5 font-bold">Relevo Est.</th>
                 <th className="p-2.5 font-bold">Diagnóstico</th>
               </tr>
             </thead>
@@ -512,6 +618,19 @@ export const FleetTrafficPanel: React.FC<FleetTrafficPanelProps> = ({
                   </td>
                   <td className="p-2.5 font-mono font-bold">
                     +{c.brechaMin} min ({c.brechaPct}%)
+                  </td>
+                  <td className="p-2.5 font-mono">
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                        c.relevoRiesgo === 'CRITICO'
+                          ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300'
+                          : c.relevoRiesgo === 'DESFASADO'
+                          ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {c.relevoImpactoMin > 0 ? `+${c.relevoImpactoMin} min` : 'En horario'}
+                    </span>
                   </td>
                   <td className="p-2.5">
                     <span

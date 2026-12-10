@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { INITIAL_FLEET_UNITS } from '../../data/seedData';
 import {
+  calculateHeadwayRequirements,
   compareHistoricalVsRealSchedules,
   contrastTwoSpreadsheets,
   detectSeasonalPeriodFromMonth,
@@ -17,13 +18,21 @@ describe('seasonalScheduleEngine - Contrastación Teórico Histórico vs Real Es
     expect(detectSeasonalPeriodFromMonth(5)).toBe('CICLO_LECTIVO');
   });
 
-  it('detecta desvíos crónicos y recalibra duracionTeoricaMin reduciendo la demora residual', () => {
+  it('detecta desvíos crónicos, preserva duracionTeoricaOriginalMin al recalibrar y reduce demora residual', () => {
     const summary = compareHistoricalVsRealSchedules(
       INITIAL_FLEET_UNITS,
-      'FIESTAS_DICIEMBRE'
+      'FIESTAS_DICIEMBRE',
+      56
     );
     expect(summary.brechaPromedioMin).toBeGreaterThan(0);
     expect(summary.unidadesSubestimadasCount).toBeGreaterThan(0);
+
+    // No diluye unit.duracionTransitoRealMin con liveRouteDurationMin = 56
+    const firstActive = INITIAL_FLEET_UNITS.find((u) => u.estadoUnidad !== 'RESERVA')!;
+    const compFirst = summary.comparisons.find((c) => c.unitId === firstActive.id)!;
+    expect(compFirst.realMedidoMin).toBe(
+      Math.max(firstActive.duracionTeoricaMin, firstActive.duracionTransitoRealMin)
+    );
 
     const recalibrated = recalibrateFleetTheoreticalTimes(
       INITIAL_FLEET_UNITS,
@@ -32,18 +41,34 @@ describe('seasonalScheduleEngine - Contrastación Teórico Histórico vs Real Es
     const delayedBefore = INITIAL_FLEET_UNITS.filter((u) => u.demoraMinutos >= 10).length;
     const delayedAfter = recalibrated.filter((u) => u.demoraMinutos >= 10).length;
     expect(delayedAfter).toBeLessThanOrEqual(delayedBefore);
+
+    // Al comparar nuevamente post-recalibración, la brecha contra el Teórico Histórico se mantiene
+    const postSummary = compareHistoricalVsRealSchedules(recalibrated, 'FIESTAS_DICIEMBRE');
+    expect(postSummary.brechaPromedioMin).toBe(summary.brechaPromedioMin);
   });
 
-  it('parsea planilla teórica (Hora Salida/Llegada) y la contrasta con planilla TrackMe', () => {
+  it('parsea planilla teórica (Hora Salida/Llegada), contrasta con TrackMe y conserva servicios nuevos', () => {
     const theoreticalRows = parseTheoreticalRowsFromJson(
       [
         { Interno: '101', 'Hora Salida': '06:00', 'Hora Llegada': '06:50' },
         { Interno: '102', 'Tiempo Teórico (min)': 48 },
+        { Interno: '999', 'Tiempo Teórico (min)': 60 },
       ],
       INITIAL_FLEET_UNITS
     );
-    expect(theoreticalRows.length).toBe(2);
+    expect(theoreticalRows.length).toBeGreaterThanOrEqual(2);
     expect(theoreticalRows[0].duracionTeoricaMin).toBe(50);
+
+    // Simulamos un servicio extra tipo matriz que no existe en INITIAL_FLEET_UNITS
+    const rowsWithExtra = [
+      ...theoreticalRows,
+      {
+        unitId: 'unit-svc-K._1',
+        interno: 'Servicio K. 1',
+        patente: 'Línea 131 (K. 1)',
+        duracionTeoricaMin: 58,
+      },
+    ];
 
     const trackMePreview = parseTrackMeRowsFromJson(
       [
@@ -54,7 +79,7 @@ describe('seasonalScheduleEngine - Contrastación Teórico Histórico vs Real Es
     );
 
     const result = contrastTwoSpreadsheets({
-      theoreticalRows,
+      theoreticalRows: rowsWithExtra,
       trackMePreview,
       fleetUnits: INITIAL_FLEET_UNITS,
       season: 'CICLO_LECTIVO',
@@ -64,5 +89,15 @@ describe('seasonalScheduleEngine - Contrastación Teórico Histórico vs Real Es
     expect(comp101.teoricoHistoricoMin).toBe(50);
     expect(comp101.realMedidoMin).toBe(64);
     expect(comp101.brechaMin).toBeGreaterThan(0);
+
+    const extraComp = result.summary.comparisons.find((c) => c.unitId === 'unit-svc-K._1');
+    expect(extraComp).toBeDefined();
+    expect(extraComp?.teoricoHistoricoMin).toBe(58);
+
+    const headway = calculateHeadwayRequirements(result.summary, 10);
+    expect(headway.sugeridoCochesNecesarios).toBeGreaterThanOrEqual(
+      headway.teoricoCochesNecesarios
+    );
   });
 });
+
