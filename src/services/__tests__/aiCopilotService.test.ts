@@ -67,6 +67,12 @@ describe('aiCopilotService - Comandos Telegram y Operación Completa', () => {
       expect(createRes.executedAction.employee.telefono).toBe('3815559988');
     }
 
+    const guideCreate = processCopilotMessageSync('necesito agregar un chofer nuevo', ctx);
+    expect(guideCreate?.replyText).toContain('nombre y apellido');
+
+    const guideEdit = processCopilotMessageSync('reeditar empleados', ctx);
+    expect(guideEdit?.replyText).toContain('editar un empleado');
+
     const driver = INITIAL_EMPLOYEES.find((e) => e.role === 'OPERATIVO')!;
     const editRes = processCopilotMessageSync(
       `Editar a ${driver.apellido} turno noche tel 3814441122`,

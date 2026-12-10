@@ -1061,7 +1061,7 @@ export function processCopilotMessageSync(
 
   // --- ALTA DE EMPLEADO DESDE CHAT / TELEGRAM ---
   const createMatch = rawText.match(
-    /^(?:\/alta|alta|agregar|nuevo|nueva|ingresar|registrar|crear)\s+(?:un\s+|una\s+|nuevo\s+|nueva\s+)?(chofer|mecanico|mec[aá]nico|inspector|empleado|operario)\b(.*)$/i
+    /(?:^|\b)(?:\/alta|alta|agregar|sumar|ingresar|registrar|crear|dar de alta)\s+(?:a\s+|un\s+|una\s+|nuevo\s+|nueva\s+)?(chofer|mecanico|mec[aá]nico|inspector|empleado|operario)\b(.*)$/i
   );
   if (createMatch && currentUser.role === 'SUPER_ADMIN') {
     const roleRaw = normalizeText(createMatch[1]);
@@ -1100,17 +1100,41 @@ export function processCopilotMessageSync(
     }
 
     // Limpiar conectores sobrantes para extraer Nombre y Apellido
+    const stopWords = new Set([
+      'de',
+      'con',
+      'y',
+      'el',
+      'la',
+      'para',
+      'en',
+      'un',
+      'una',
+      'nuevo',
+      'nueva',
+      'a',
+      'por',
+      'favor',
+      'llamado',
+      'llamada',
+    ]);
     const nameTokens = rest
       .replace(/[:,;]/g, ' ')
       .split(/\s+/)
-      .filter((tok) => tok && !['de', 'con', 'y', 'el', 'la', 'para', 'en'].includes(tok.toLowerCase()));
+      .filter((tok) => tok && !stopWords.has(normalizeText(tok)));
 
     if (nameTokens.length === 0) {
       return {
         replyText:
-          `👤 Para dar de alta un trabajador, indícame al menos el **nombre y apellido**. Ejemplo:\n` +
+          `👤 Para dar de alta un trabajador, indícame el **nombre y apellido** (y opcional legajo, turno y teléfono). Ejemplo:\n` +
           `• *"Alta chofer Juan Pérez legajo C-210 turno mañana tel 3815551234"*\n` +
           `• *"Agregar mecánico Lucas Díaz turno tarde"*`,
+        suggestedButtons: [
+          {
+            label: '👤 Probar Alta: Juan Pérez',
+            promptToSend: 'Alta chofer Juan Pérez legajo C-210 turno mañana tel 3815551234',
+          },
+        ],
         source: 'LOCAL_ENGINE',
       };
     }
@@ -1170,7 +1194,9 @@ export function processCopilotMessageSync(
 
   // --- EDICIÓN DE EMPLEADO DESDE CHAT / TELEGRAM ---
   const isEditCommand =
-    /^(?:\/editar|editar|modificar|actualizar|cambiar datos|dar de baja|reactivar)\b/i.test(rawText.trim()) ||
+    /(?:^|\b)(?:\/editar|reeditar|editar|modificar|actualizar|cambiar datos|dar de baja|reactivar)\b/i.test(
+      rawText.trim()
+    ) ||
     /\b(?:cambiar|pasar|modificar)\s+(?:el\s+)?(?:telefono|teléfono|puesto|preferencia)\s+de\b/i.test(q);
 
   if (isEditCommand && currentUser.role === 'SUPER_ADMIN') {
@@ -1178,10 +1204,17 @@ export function processCopilotMessageSync(
     if (!targetEmp) {
       return {
         replyText:
-          `✏️ No identifiqué a qué empleado quieres editar. Indica su apellido o legajo, por ejemplo:\n` +
+          `✏️ Para editar un empleado desde el chat, indica su **apellido o legajo** y qué cambiar:\n` +
           `• *"Editar a Benítez turno noche"*\n` +
           `• *"Cambiar teléfono de Gómez a 3814449999"*\n` +
-          `• *"Dar de baja a Sosa"*`,
+          `• *"Dar de baja a Sosa"*\n\n` +
+          `También puedes editar todos los campos (nombre, legajo, vencimientos) con el botón **Editar** en **Gestión de Personal**.`,
+        suggestedButtons: [
+          {
+            label: '✏️ Editar a Benítez (Turno Noche)',
+            promptToSend: 'Editar a Benítez turno noche',
+          },
+        ],
         source: 'LOCAL_ENGINE',
       };
     }
